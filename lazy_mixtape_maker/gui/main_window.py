@@ -229,6 +229,8 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.a_settings = act("Project settings…", self.project_settings, "Ctrl+Shift+G",
                               "The same options as when you add a folder: style, blends, tempo, keys, effects…")
         self.a_refresh = act("Refresh AI suggestions", self.refresh_ai, None, "Re-pick everything you haven't changed by hand")
+        self.a_beats = act("Beat mapper…", self.beat_mapper, "Ctrl+B",
+                           "Give the selected song an exact tempo and beat grid by lining up four markers with its beats")
         self.a_deep = act("Deep analysis (All-In-One)…", self.open_deep, None,
                           "Compare the app's analysis of each song with All-In-One's (tempo, downbeats, song parts) "
                           "and choose which the mix uses")
@@ -278,7 +280,8 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         for a in (self.a_undo, self.a_redo, None, self.a_info, self.a_del):
             e.addAction(a) if a else e.addSeparator()
         mx = m.addMenu("&Mix")
-        for a in (self.a_gen, self.a_newmix, self.a_settings, self.a_refresh, self.a_stems, self.a_deep, None, self.a_play, self.a_stop):
+        for a in (self.a_gen, self.a_newmix, self.a_settings, self.a_refresh, self.a_beats, self.a_stems, self.a_deep, None,
+                  self.a_play, self.a_stop):
             mx.addAction(a) if a else mx.addSeparator()
         tm = m.addMenu("&Tools")
         tm.addAction(self.a_vpreview)
@@ -829,6 +832,20 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         """A transition badge was clicked: show that blend in the inspector."""
         self.state.select(after)
         self.inspector.setCurrentWidget(self.inspector.trans_tab)
+
+    def beat_mapper(self):
+        """Open the beat mapper on the selected song."""
+        t = self.state.selected_track()
+        if t is None:
+            QMessageBox.information(self, APP, "Select a song first (in the list or on the timeline).")
+            return
+        from .beat_mapper import BeatMapperDialog
+        try:
+            dlg = BeatMapperDialog(self.state, t.song_id, self)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, APP, f"Couldn't open the song for beat mapping:\n{e}")
+            return
+        dlg.exec()
 
     def add_milk(self):
         from .milk_browser import MilkBrowser

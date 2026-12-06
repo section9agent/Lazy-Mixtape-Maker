@@ -10,7 +10,7 @@ on:
 env:
   # MilkDrop: libprojectM from the first commit with the frame-time and render-to-texture calls the app uses
   # (release 4.1 lacks them), and the preset and texture packs, all pinned so every build is the same.
-  PROJECTM_COMMIT: eae22de40144ee8ded92f3c04b93a4c2f82adcc0
+  PROJECTM_COMMIT: 9e26f5b5bf89b015f197a16a61bcb21f4946d985
   PRESETS_COMMIT: 0180df21f5e0bd39b9060cc5de420ed2f1f9e509
   TEXTURES_COMMIT: 6368812f27bc747b517218fbf89d21d59afce4d9
 jobs:

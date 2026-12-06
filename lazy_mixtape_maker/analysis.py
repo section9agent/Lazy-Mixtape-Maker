@@ -80,6 +80,7 @@ class SongAnalysis:
     bar_energy_origin: float = 0.0   # time of first entry in bar_energy
     wave: list[int] = field(default_factory=list)   # loudness envelope for drawing, 0-100, one value per wave_step seconds
     wave_step: float = 0.1
+    beatmap: dict = field(default_factory=dict)   # set by the beat mapper: {"marks", "auto", "check"} (beatmap.py)
     version: int = ANALYSIS_VERSION
 
     # --- grid helpers (bars are 4 beats; 4/4 assumed)
@@ -497,7 +498,19 @@ def analyze_file(path, cache_dir=None, force: bool = False, progress=None) -> So
         sections=sections, bar_energy=bar_energy_list,
         bar_energy_origin=float(bar_lines[0]) if len(bar_lines) else 0.0, wave=wave,
     )
+    if force:                                      # analysed again: a beat map the user made is kept
+        old = _sidecar_load(path, fid) or _cache_load(cache_dir, fid)
+        if old is not None:
+            from .beatmap import carry_over
+            carry_over(old, an)
     _cache_save(cache_dir, an)
     _sidecar_save(path, an)
     tick("done", 1.0)
     return an
+
+
+def save_analysis(an: SongAnalysis, cache_dir=None) -> None:
+    """Store a changed analysis (a beat map, say) where the app finds it next time: its cache and beside the song."""
+    _cache_save(cache_dir or default_cache_dir(), an)
+    if an.path:
+        _sidecar_save(an.path, an)

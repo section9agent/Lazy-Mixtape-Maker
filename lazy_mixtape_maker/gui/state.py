@@ -30,6 +30,7 @@ class AppState(QObject):
         self.shaders = shaders or ShaderLibrary()
         self.video = VideoSettings()
         self.file: Path | None = None
+        self._mapped: set[str] = set()        # songs given a beat map in this session (their grids join undo)
         from .. import project
         project.new_working()               # a working folder for the new mix's stems (see project.py)
         self.dirty = False
@@ -87,7 +88,9 @@ class AppState(QObject):
         return json.dumps({"plan": self.plan.to_dict(), "video": self.video.to_dict(),
                            "info": {"songs": {i: [a.artist, a.title] for i, a in self.lib.items()},
                                     "covers": songinfo.snapshot(self.session.extra)},
-                           "deep": sorted(self.session.extra.get("deep_orig", {}))})
+                           "deep": sorted(self.session.extra.get("deep_orig", {})),
+                           "grids": {i: [a.bpm, a.beat_period, a.grid_origin, a.beatmap]
+                                     for i, a in self.lib.items() if a.beatmap or i in self._mapped}})
 
     def _restore(self, snap: str):
         d = json.loads(snap)
@@ -99,6 +102,15 @@ class AppState(QObject):
                 if i in self.lib:
                     self.lib[i].artist, self.lib[i].title = artist, title
             songinfo.restore(self.session.extra, info["covers"])
+        for i, (bpm, period, origin, bm) in d.get("grids", {}).items():   # beat maps made or undone
+            if i in self.lib:
+                a = self.lib[i]
+                a.bpm, a.beat_period, a.grid_origin, a.beatmap = bpm, period, origin, bm
+                from ..analysis import save_analysis
+                try:
+                    save_analysis(a)
+                except OSError:
+                    pass
         want = set(d.get("deep", []))                  # which songs use the deep analysis
         have = set(self.session.extra.get("deep_orig", {}))
         if want != have:
@@ -136,6 +148,29 @@ class AppState(QObject):
         if not self._gesture:
             self._push(snap)
         self._mark(audio)
+
+    def set_beatmap(self, sid: str, period: float | None, origin: float = 0.0, check=None):
+        """Give a song the beat grid from the beat mapper (period None: back to its automatic grid), as one undoable
+        step; it's kept with the song's analysis, so every mix uses it."""
+        from .. import beatmap
+        from .. import plan as planmod
+        from ..analysis import save_analysis
+        self._mapped.add(sid)                    # (before the edit, so undo knows the grid it had)
+        an = self.lib[sid]
+
+        def fn(plan, lib):
+            if period is None:
+                beatmap.reset(an)
+            else:
+                beatmap.apply(an, period, origin, check)
+            planmod.recompute(plan, lib)
+        self.edit(fn)
+        try:
+            save_analysis(an)
+        except OSError:
+            pass
+        self.preview_path = None
+        self.library_changed.emit()
 
     def edit_info(self, sid: str, artist: str | None = None, title: str | None = None, cover="keep"):
         """Change a song's artist / title / cover as one undoable step. cover: "keep", "file" (the audio file's

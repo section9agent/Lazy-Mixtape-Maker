@@ -150,6 +150,11 @@ class TrackTab(_Tab):
         self.b_edit_info.clicked.connect(lambda: self.window().edit_song_info() if hasattr(self.window(), "edit_song_info") else None)
         lay.addWidget(self.b_edit_info)
         lay.addWidget(self.info)
+        self.b_beats = QPushButton("Beat mapper…")
+        self.b_beats.setToolTip("Line up four markers with a bar's beats to give this song an exact tempo and beat "
+                                "grid (like ACID's Beatmapper)")
+        self.b_beats.clicked.connect(lambda: self.window().beat_mapper() if hasattr(self.window(), "beat_mapper") else None)
+        lay.addWidget(self.b_beats)
         box = QGroupBox("Which part of the song plays")
         form = QFormLayout(box)
         self.start = _spin(0, 99999, 0.5, 2, " s")
@@ -177,7 +182,8 @@ class TrackTab(_Tab):
     def _refresh(self):
         i = self.idx()
         t = self.state.selected_track()
-        for w in (self.start, self.end, self.sections, self.b_start, self.b_end, self.b_auto, self.b_edit_info):
+        for w in (self.start, self.end, self.sections, self.b_start, self.b_end, self.b_auto, self.b_edit_info,
+                  self.b_beats):
             w.setEnabled(t is not None)
         self.sections.clear()
         if t is None:
@@ -199,7 +205,9 @@ class TrackTab(_Tab):
         if tr_next is not None and not tr_next.matched:
             stretch = " <span style='color:#e0a030'>(too far from the next song's tempo to beat-match; cut with an effect)</span>"
         self.info.setText(
-            f"Tempo <b>{an.bpm:.1f} BPM</b> → plays at <b>{(t.bpm or an.bpm):.1f}</b>{blend}{stretch}<br>"
+            f"Tempo <b>{an.bpm:.{2 if an.beatmap else 1}f} BPM</b>"
+            + (" <span style='color:#ff71ce'>(beat-mapped by you)</span>" if an.beatmap else "")
+            + f" → plays at <b>{(t.bpm or an.bpm):.1f}</b>{blend}{stretch}<br>"
             f"Key <b>{an.key_name}</b> ({an.camelot}){shift}<br>"
             f"Length {fmt_time(an.duration)}, plays {fmt_time(self.state.slot_seconds(self.idx()))}"
             + ("" if t.auto_bounds else " <i>(trimmed by you)</i>"))

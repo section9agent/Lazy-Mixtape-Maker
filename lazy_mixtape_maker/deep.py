@@ -196,6 +196,8 @@ def use(lib: dict, extra: dict, song_id: str, on: bool) -> bool:
         orig[song_id] = {"bpm": an.bpm, "beat_period": an.beat_period, "grid_origin": an.grid_origin,
                          "sections": [{"start": s.start, "end": s.end, "label": s.label, "energy": s.energy} for s in an.sections]}
         for k, v in to_fields(an, deep).items():
+            if an.beatmap and k in ("bpm", "beat_period", "grid_origin"):
+                continue                              # the user's beat map wins; deep analysis gives the parts
             setattr(an, k, v)
         return True
     if song_id not in orig:
