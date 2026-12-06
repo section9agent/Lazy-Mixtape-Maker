@@ -163,7 +163,24 @@ Movements snap to beats.
 - **Edit song info (cover, artist, title)…** (also the **Song info…** button under the list, a double-click on a song, or Edit → Edit song info, Ctrl+Shift+E): change the song's cover art, artist and title. The window starts with what the song has now, which is what the audio file's own tags say until you change it. **Choose picture…**, **No cover** or **Use the file's cover** set the cover; **Reset everything to the file's own information** goes back to the tags. The change shows in the list, the cue sheet and track list, the live preview and the exported video's card, is saved in the session (a chosen picture is kept inside the `.lmm`), and can be undone. The Visualization Studio has the same dialog.
 - **Starts at / Ends at**: type exact times, or pick a part from the list and press **Start here** / **End here**.
 - **Back to the AI's choice**: resets the trim.
-- Shows the song's tempo, the speed it plays at, and its key (and any pitch shift).
+- Shows the song's tempo, the speed it plays at, and its key (and any pitch shift). A song you've beat-mapped shows its tempo to two decimals and *(beat-mapped by you)*.
+- **Beat mapper…**: set the song's beats by hand (see below).
+
+### Beat mapper: set a song's beats by hand
+The AI finds every song's tempo and where its beats fall, but now and then it gets one wrong: a swung song, a live drummer, a long ambient intro. The beat mapper lets you show it, the way ACID did. Open it with the **Beat mapper…** button in the Song tab, **Mix → Beat mapper…** or **Ctrl+B**; it opens on the selected song.
+
+The window shows the song's waveform with **four lines**, each with a tab at the top: **Downbeat**, **2**, **3** and **4**. They start where the AI thinks the beats of the first bar are.
+
+1. **Find a clear bar.** Scroll along (drag the background, Shift + wheel, or click the overview strip of the whole song) and zoom in with the mouse wheel. A bar with a strong kick drum is easiest.
+2. **Drag the Downbeat tab** onto the start of the bar's first beat. The other three lines move with it.
+3. **Drag tabs 2, 3 and 4** onto the next three beats. The lines always stay in order.
+4. **Snap to beats in the music** (on by default) pulls a line onto the nearest drum hit as you let go. Hold **Alt** while dragging to place it freely.
+5. The readout shows the tempo (to two decimals) and where the downbeat is, worked out from all four lines together, so one slightly-off line doesn't throw it.
+6. **For exact tempo over a whole song, add a check line.** Four beats are close together, so a tiny error grows over a long song. **Add a check line**, set **bars after the downbeat** (say 64), click **Show it** and drag it onto the beat there. Lines 2-4 then follow from the check line, and the tempo comes out exact over the whole stretch.
+7. **▶ Play with clicks** plays the song with a click on every beat (louder on each downbeat) so you can hear whether it lines up.
+8. **Use this beat map** saves it. **Back to automatic** throws your map away and returns to the AI's grid; **Cancel** leaves things as they were.
+
+The map is used everywhere the beats matter: lining songs up in blends, stem transitions, effects that snap to beats, the Mashup Studio and the AI's choices. It's saved with the song (next to it, and in the project's songs folder), so it's kept when you re-analyse the song or run deep analysis, and in every mix that uses it. Undo and redo work for it like any other edit.
 
 ### Transition tab (the blend after the selected song)
 - **Style**: bass-swap blend, crossfade, cut with an effect, or hard cut.
@@ -363,7 +380,8 @@ Click to move the playhead. The red line is the playhead; coloured flags are the
 Instead of a visual, a song's section can show a video of your own. Select a marker, then under **Video on this song** click **Import video…**.
 - **Line up by sound**: the app compares the video's sound with the music of that section and moves the video to its best-guess position. It works best when the clip was cut from the same music at normal speed. If the match is weak it says so; if the video has no sound it can't try. Click the button again any time.
 - **Adjust by hand**: drag the video's bar in the **video lane** under the waveform, or type its start time. The **−1 s / −100 ms / −10 ms / −1 ms** and **+** buttons nudge it in milliseconds. Play to check it against the music.
-- **Speed**: change the playback speed (0.25x to 4x, with nudge buttons and a reset to 1x). **Loop** repeats a short video.
+- **Speed**: change the playback speed (0.25x to 4x, with nudge buttons and a reset to 1x).
+- **This clip is a loop: repeat it for the whole song**: tick this for a clip made to loop (a short VJ loop, a spinning logo). It plays round and round, with no gap at the loop point, for as long as that song lasts, and keeps playing through the cross-fade into the next song and out of the previous one, so it mixes in and out like the visuals do. On the video lane its bar is marked **⟳** and reaches into the blends on either side. Untick it and the clip plays once and its last frame stays until the song ends. The same loop on several songs works too.
 - The video's own sound is **never** used: it is muted, and the exported soundtrack is only your audio.
 - **Visual or video:** the song's **Visual** list starts with **▶ Video: name** (and **▶ The file's own video** when you opened a video file). Pick any visual to show that instead; the video stays on the song (it isn't drawn on the video lane while a visual is chosen) and **▶ Video** switches back to it. **Remove** (under “Video on this song”) deletes it. Everything else (transitions, cards, undo/redo, saving in the `.lmv`) works as before.
 
@@ -404,6 +422,7 @@ Very long files (over about 40 minutes) work too; the music-reactive part of the
 | Ctrl+I / Ctrl+Shift+I | Add songs / Add folder |
 | Ctrl+Shift+E | Edit song info (cover, artist, title) |
 | Ctrl+G | Generate mix |
+| Ctrl+B | Beat mapper (for the selected song) |
 | Ctrl+Shift+N | New mix (from every song you've added) |
 | Ctrl+Shift+G | Project settings (mix window and Visualization Studio) |
 | Space | Play / pause |

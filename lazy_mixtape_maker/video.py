@@ -307,6 +307,7 @@ class VideoSource:
     def __init__(self, path, w: int, h: int, loop: bool = False):
         self.path, self.w, self.h, self.loop = str(path), int(w), int(h), loop
         self.proc = None
+        self.starts = 0            # how many times decoding (re)started - a loop plays on without restarting
         self.t_cur = -1.0          # source time of self.frame
         self.frame: bytes | None = None
         self.eof = False
@@ -319,13 +320,22 @@ class VideoSource:
             self._dur = probe_duration(self.path) or 1e9
         return self._dur
 
+    def _looping(self) -> bool:
+        return self.loop and 0 < self.duration < 1e8
+
     def _start(self, at: float):
+        """Decode from `at`. A loop is decoded round and round by ffmpeg itself (no gap or hitch at the loop point);
+        its times then keep counting up past the clip's length, and `at` may be any time, even negative."""
         self.close()
-        cmd = [audio_io.ffmpeg(), "-v", "error", "-nostdin", "-ss", f"{max(0.0, at):.3f}", "-i", self.path, "-an",
+        self.starts += 1
+        looping = self._looping()
+        ss = (at % self.duration) if looping else max(0.0, at)
+        cmd = [audio_io.ffmpeg(), "-v", "error", "-nostdin"] + (["-stream_loop", "-1"] if looping else []) + [
+               "-ss", f"{ss:.3f}", "-i", self.path, "-an",
                "-vf", f"fps={self.FPS},scale={self.w}:{self.h}:force_original_aspect_ratio=increase,"
                       f"crop={self.w}:{self.h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * 12)
-        self.t_cur, self.eof = at - 1.0 / self.FPS, False
+        self.t_cur, self.eof = (at if looping else max(0.0, at)) - 1.0 / self.FPS, False
         self._advance(1)
 
     def _advance(self, n: int) -> None:
@@ -340,13 +350,11 @@ class VideoSource:
 
     def frame_at(self, s: float) -> bytes | None:
         """RGB bytes, top row first, of the picture at source time s."""
-        if self.loop and self.duration < 1e8:
-            s = s % self.duration
-        s = max(0.0, s)
+        if not self._looping():
+            s = max(0.0, s)
         back = self.proc is None or s < self.t_cur - 0.5 / self.FPS
         far = self.proc is not None and s > self.t_cur + 2.0
-        wrapped = self.proc is not None and self.eof and self.loop and s < self.t_cur - 0.5
-        if back or far or wrapped:
+        if back or far:
             self._start(s)
         elif not self.eof:
             self._advance(int(round((s - self.t_cur) * self.FPS)))
@@ -591,7 +599,7 @@ class GLRenderer:
 
     def draw_video(self, path: str, src_time: float, slot: int, loop: bool = False) -> bool:
         """Put the video frame at `src_time` into scene `slot` (False if the file can't be read)."""
-        key = (path, loop)
+        key = (path, loop, slot)                 # (one per side of a cross-fade: the same clip on two songs)
         vs = self.videos.get(key)
         if vs is None:
             vs = self.videos[key] = VideoSource(path, self.w, self.h, loop)

@@ -391,7 +391,11 @@ class StudioWindow(TaskMixin, QMainWindow):
         self.b_cspeed1 = QPushButton("1.0 ×")
         snudge.addWidget(self.b_cspeed1)
         cf.addRow(snudge)
-        self.c_loop = QCheckBox("Loop the video if it is shorter than the song")
+        self.c_loop = QCheckBox("This clip is a loop: repeat it for the whole song")
+        self.c_loop.setToolTip("The clip plays round and round, with no gap at the loop point, for as long as the song "
+                               "lasts - and keeps going through the cross-fade into the next song and out of the "
+                               "previous one, so it mixes in and out like the visuals do.\n"
+                               "Off: the clip plays once and its last frame stays until the song ends.")
         cf.addRow(self.c_loop)
         cl.addLayout(cf)
         mute = QLabel("The video's own sound is muted: only your music is heard.")
@@ -920,9 +924,15 @@ class StudioWindow(TaskMixin, QMainWindow):
             if not ext:
                 continue
             start, end = ext
-            if m.clip.get("loop") or end <= start:
+            loop = bool(m.clip.get("loop"))
+            if loop or end <= start:
                 end = max(end, st.segment_bounds(p, m.uid)[1])
-            out.append({"uid": m.uid, "start": start, "end": end, "label": Path(m.clip["path"]).name,
+            if loop:                                   # it plays on through the cross-fades on either side
+                a, b = st.segment_bounds(p, m.uid)
+                half = max(0.25, float(p.video.blend) / 2)
+                start, end = min(start, a - half if a > 0 else a), max(end, b + half)
+            out.append({"uid": m.uid, "start": start, "end": end,
+                        "label": ("⟳ " if loop else "") + Path(m.clip["path"]).name,
                         "color": COLORS[i % len(COLORS)]})
         self.timeline.set_clips(out)
 

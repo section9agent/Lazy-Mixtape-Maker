@@ -24,6 +24,22 @@ Sunday/
 ## Clear the old stem cache
 - **Settings → Clear the old stem cache…** deletes the stems that earlier versions kept in one shared folder and shows how much space it frees. Saved projects keep their own copies.
 
+## Beat mapper
+Set a song's beats by hand when the AI gets them wrong, like in ACID. **Mix → Beat mapper…** (Ctrl+B), or the **Beat mapper…** button in the Song tab.
+- The song's waveform with **four lines**, tabbed **Downbeat**, **2**, **3**, **4**. Drag them onto the first four beats of a bar and the app works out the **exact tempo** and where every beat falls.
+- **Snap to beats in the music** pulls each line onto the nearest drum hit (hold Alt to place it freely). Zoom with the wheel, scroll by dragging, jump with the whole-song strip.
+- **Check line**: drag one more line onto a beat many bars later for a tempo that's exact over the whole song.
+- **▶ Play with clicks** to hear whether it lines up.
+- The map drives everything that syncs songs: blends, stem transitions, beat-snapped effects, the Mashup Studio and the AI. It's saved with the song, survives re-analysis and deep analysis, and works with undo/redo.
+
+## Looping video clips in the Visualization Studio
+- A video clip on a song has a new option: **This clip is a loop: repeat it for the whole song**. The clip plays round and round with no gap at the loop point for the whole song, and keeps going through the cross-fades, mixing into the next song and out of the previous one.
+- Looping clips are marked **⟳** on the video lane, and their bar reaches into the blends on either side.
+- The same clip on two songs in a row now cross-fades smoothly, instead of stuttering through the blend.
+
+## MilkDrop engine updated
+- **projectM** is updated to the newest version (its 20 Nov 2026 code, newer than the last release, 4.1.8) with its latest fixes. All 60 built-in presets were checked.
+
 ## Also new
 - **Every song is levelled to the same loudness**, from its loudness measured when it's added. A quiet recording and a loud master now sit at the same volume in mixes (the range is now +15 to -20 dB, up from ±12) and in the **Mashup Studio** (new: **Play both songs at the same loudness**, on by default). Your files are never changed.
 
