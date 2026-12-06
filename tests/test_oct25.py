@@ -327,6 +327,10 @@ def test_live_video_preview_follows_the_timeline(tmp_path, monkeypatch):
         w.open_video_preview()
         assert w._vpreview is pv and pv.worker.isRunning() and pv.timer.isActive()
         pv.worker.frame.connect(lambda img, tag: got.append(img))     # (in case a new drawing thread was made)
+        # a new thread may have drawn its first frame before we were listening (fast runners), so nudge it once more
+        spin(1.0)
+        n = len(got)
+        w._seek(40.5)
         spin(20.0, lambda: len(got) > n)
         assert len(got) > n and pv.time.text().startswith("0:40")
     finally:
