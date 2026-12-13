@@ -1,0 +1,148 @@
+diff --git a/Makefile.common b/Makefile.common
+index 9d8e90c..ededb68 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -45,6 +45,7 @@ SOURCES_CXX :=
+ 
+ SOURCES_C :=  \
+ 	$(CORE_DIR)/libretro.c \
++	$(CORE_DIR)/src/lmm_feed.c \
+ 	$(CORE_DIR)/src/tom/blit_memo.c \
+ 	$(CORE_DIR)/src/tom/blitter.c \
+ 	$(CORE_DIR)/src/tom/blitter_compare.c \
+diff --git a/exports.list b/exports.list
+index a30d304..c093b81 100644
+--- a/exports.list
++++ b/exports.list
+@@ -11,3 +11,11 @@
+ #
+ # Symbol names are prefixed with `_` per the Mach-O ABI.
+ _retro_*
++_lmm_feed_enable
++_lmm_feed_audio
++_lmm_feed_pending
++_lmm_m68k_pc
++_lmm_debug_pcs
++_lmm_dsp_read
++_lmm_dsp_write
++_lmm_dsp_reg
+diff --git a/link.T b/link.T
+index 9032e91..93261b8 100644
+--- a/link.T
++++ b/link.T
+@@ -13,5 +13,6 @@
+ {
+    global:
+       retro_*;
++      lmm_*;
+    local: *;
+ };
+diff --git a/src/jerry/dac.c b/src/jerry/dac.c
+index 9a05e64..5721c73 100644
+--- a/src/jerry/dac.c
++++ b/src/jerry/dac.c
+@@ -467,6 +467,15 @@ void DACWriteWord(uint32_t offset, uint16_t data, uint32_t who)
+          LOG_DBG("[CDDA] SMODE $%04X -> $%04X (%s)\n", *smode, data,
+                  (data & 0x01) ? "INTERNAL/master" : "slave: CD -> I2S");
+       *smode = data;
++      {  /* Lazy Mixtape Maker: in slave mode our music feed is the word clock */
++         extern int lmm_feed_on;
++         if (lmm_feed_on && !(data & 0x01))
++         {
++            extern void JERRYRescheduleI2S(void);
++            RemoveCallback(JERRYI2SCallback);
++            JERRYRescheduleI2S();
++         }
++      }
+       /* The resample ratio depends on master/slave (see DACUpdateSCLKRate) */
+       DACUpdateSCLKRate();
+    }
+diff --git a/src/jerry/jerry.c b/src/jerry/jerry.c
+index 6046442..321b936 100644
+--- a/src/jerry/jerry.c
++++ b/src/jerry/jerry.c
+@@ -409,6 +409,18 @@ void JERRYI2SCallback(void)
+        * 44.1 kHz DACUpdateSCLKRate() resamples from. */
+       DACWordStrobe();
+ 
++      {  /* Lazy Mixtape Maker: music fed in by the host plays the part of the CD drive */
++         extern int lmm_feed_next(uint16_t *l, uint16_t *r);
++         uint16_t l, r;
++         if (lmm_feed_next(&l, &r))
++         {
++            lrxd = l; rrxd = r;
++            DSPSetIRQLine(DSPIRQ_SSI, ASSERT_LINE);
++            SetCallbackTime(JERRYI2SCallback, 22.675737, EVENT_JERRY);
++            return;
++         }
++      }
++
+       if (ButchIsReadyToSend())//Not sure this is right spot to check...
+       {
+          /* CDDA-DIAG: samples/s delivered from BUTCH to LRXD/RRXD in
+diff --git a/src/lmm_feed.c b/src/lmm_feed.c
+new file mode 100644
+index 0000000..84764ad
+--- /dev/null
++++ b/src/lmm_feed.c
+@@ -0,0 +1,60 @@
++/* Lazy Mixtape Maker: feed music into the Jaguar's I2S input (as the Jaguar CD
++ * drive would), and a few debugging helpers. */
++#include <stdint.h>
++#include <string.h>
++#include "m68000/m68kinterface.h"
++
++#if defined(_WIN32)
++#define LMM_API __declspec(dllexport)
++#else
++#define LMM_API __attribute__((visibility("default"), used))
++#endif
++
++#define LMM_RING 65536
++static int16_t ringL[LMM_RING], ringR[LMM_RING];
++static uint32_t rd = 0, wr = 0;
++int lmm_feed_on = 0;
++extern void JERRYRescheduleI2S(void);
++extern void JERRYI2SCallback(void);
++extern void RemoveCallback(void (*callback)(void));
++uint32_t lmm_underruns = 0;
++
++/* on: the music fed in below is the I2S input (and its word clock); also (re)starts that clock, e.g. after
++ * a save state is loaded */
++LMM_API void lmm_feed_enable(int on)
++{
++   lmm_feed_on = on; rd = wr = 0;
++   if (on) { RemoveCallback(JERRYI2SCallback); JERRYRescheduleI2S(); }
++}
++/* interleaved stereo int16 */
++LMM_API void lmm_feed_audio(const int16_t *lr, int frames)
++{
++   for (int i = 0; i < frames; i++) {
++      if (wr - rd >= LMM_RING) rd++;           /* overflow: drop the oldest */
++      ringL[wr & (LMM_RING - 1)] = lr[2 * i];
++      ringR[wr & (LMM_RING - 1)] = lr[2 * i + 1];
++      wr++;
++   }
++}
++LMM_API int lmm_feed_pending(void) { return (int)(wr - rd); }
++/* called once per I2S word clock (44.1 kHz) */
++int lmm_feed_next(uint16_t *l, uint16_t *r)
++{
++   if (!lmm_feed_on) return 0;
++   if (rd == wr) { *l = *r = 0; lmm_underruns++; return 1; }
++   *l = (uint16_t)ringL[rd & (LMM_RING - 1)];
++   *r = (uint16_t)ringR[rd & (LMM_RING - 1)];
++   rd++;
++   return 1;
++}
++LMM_API unsigned lmm_m68k_pc(void) { return m68k_get_reg(NULL, M68K_REG_PC); }
++extern uint32_t dsp_pc, dsp_control, gpu_pc;
++uint32_t GPUGetControl(void);
++LMM_API void lmm_debug_pcs(unsigned *out)
++{ out[0] = dsp_pc; out[1] = dsp_control; out[2] = gpu_pc; out[3] = GPUGetControl(); }
++uint32_t DSPReadLong(uint32_t offset, uint32_t who);
++LMM_API uint32_t lmm_dsp_read(uint32_t a) { return DSPReadLong(a, 0); }
++void DSPWriteLong(uint32_t offset, uint32_t data, uint32_t who);
++LMM_API void lmm_dsp_write(uint32_t a, uint32_t v) { DSPWriteLong(a, v, 0); }
++extern uint32_t dsp_reg_bank_0[32], dsp_reg_bank_1[32];
++LMM_API uint32_t lmm_dsp_reg(int bank, int r) { return bank ? dsp_reg_bank_1[r & 31] : dsp_reg_bank_0[r & 31]; }

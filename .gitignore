@@ -5,3 +5,6 @@ build/
 dist/
 packaging/projectm/
 packaging/milkdrop/
+packaging/jaguar/*.so
+packaging/jaguar/*.dll
+packaging/jaguar/*.dylib

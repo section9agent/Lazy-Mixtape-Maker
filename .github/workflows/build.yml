@@ -13,6 +13,9 @@ env:
   PROJECTM_COMMIT: 9e26f5b5bf89b015f197a16a61bcb21f4946d985
   PRESETS_COMMIT: 0180df21f5e0bd39b9060cc5de420ed2f1f9e509
   TEXTURES_COMMIT: 6368812f27bc747b517218fbf89d21d59afce4d9
+  # The Jaguar CD's Virtual Light Machine runs in Virtual Jaguar (libretro core, GPL-3), pinned and patched with
+  # packaging/jaguar/virtualjaguar-lmm.patch (the music goes in through the Jaguar's I2S input).
+  VJ_COMMIT: cf21e71681b244439e17762811c52b12cd534c64
 jobs:
   build:
     strategy:
@@ -66,6 +69,50 @@ jobs:
           cmake --build build --config Release --parallel 4
           cmake --install build --config Release
           cd .. && rm -rf pm-src
+      - name: Jaguar emulator build cache
+        id: vjcache
+        uses: actions/cache@v4
+        with:
+          path: packaging/jaguar/virtualjaguar_libretro.*
+          key: vj-${{ env.VJ_COMMIT }}-${{ hashFiles('packaging/jaguar/virtualjaguar-lmm.patch') }}-${{ runner.os }}-v1
+      - name: Fetch the Jaguar emulator (runs the Jaguar CD's Virtual Light Machine)
+        if: steps.vjcache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -e
+          git init -q vj-src && cd vj-src
+          git remote add origin https://github.com/libretro/virtualjaguar-libretro.git
+          git fetch -q --depth 1 origin "$VJ_COMMIT" && git checkout -q FETCH_HEAD
+          git apply ../packaging/jaguar/virtualjaguar-lmm.patch
+      - name: MSYS2 (builds the Jaguar emulator on Windows)
+        if: runner.os == 'Windows' && steps.vjcache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc make
+      - name: Build the Jaguar emulator (Windows)
+        if: runner.os == 'Windows' && steps.vjcache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          set -e
+          cd vj-src && make -j4 && cp virtualjaguar_libretro.dll ../packaging/jaguar/
+          objdump -p virtualjaguar_libretro.dll | grep "DLL Name"
+          cd .. && rm -rf vj-src
+      - name: Build the Jaguar emulator (macOS, Linux)
+        if: runner.os != 'Windows' && steps.vjcache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -e
+          cd vj-src && make -j4 && cp virtualjaguar_libretro.* ../packaging/jaguar/
+          cd .. && rm -rf vj-src
+      - name: Point the app at the Jaguar emulator
+        shell: bash
+        run: |
+          f=$(ls packaging/jaguar/virtualjaguar_libretro.* | head -1)
+          echo "Jaguar emulator: $f"
+          test -n "$f"
+          if [ "$RUNNER_OS" = "Windows" ]; then f=$(cygpath -w "$PWD/$f"); else f="$PWD/$f"; fi
+          echo "LMM_JAGUAR_LIB=$f" >> "$GITHUB_ENV"
       - name: MilkDrop presets and textures
         shell: bash
         run: |

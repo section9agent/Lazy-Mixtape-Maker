@@ -31,6 +31,13 @@ for _sub in ("presets", "textures"):
     elif os.environ.get("LMM_REQUIRE_MILKDROP"):
         raise SystemExit(f"packaging/milkdrop/{_sub} is missing - fetch it first (see build.yml)")
 
+# The Jaguar CD's Virtual Light Machine: the Virtual Jaguar libretro core (built by build.yml into packaging/jaguar).
+_vj = sorted((ROOT / "packaging" / "jaguar").glob("virtualjaguar_libretro.*"))
+_vj = [p for p in _vj if p.suffix in (".dll", ".dylib", ".so")]
+if os.environ.get("LMM_REQUIRE_MILKDROP") and not _vj:
+    raise SystemExit("packaging/jaguar has no Jaguar emulator - build it first (see build.yml)")
+binaries += [(str(p), "jaguar") for p in _vj]
+
 # LMM_VARIANT=stems builds the "with stems" download: the stem engine (PyTorch + audio-separator) and its model
 # are packed in, and the app runs the engine as itself (LazyMixtapeMaker --stems-worker ...).
 STEMS = os.environ.get("LMM_VARIANT", "") == "stems"

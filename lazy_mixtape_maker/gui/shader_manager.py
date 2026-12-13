@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBo
                                QVBoxLayout, QWidget)
 
 from ..video import AudioTexture
-from ..visuals import Shader, ShaderError, ShaderLibrary, shader_to_json
+from ..visuals import Shader, ShaderError, ShaderLibrary, shader_to_json, source_of
 from .dialogs import AddVisualDialog, EditShaderDialog
 from ..remix import reacts_to_audio
 from .remix_studio import RemixStudio
@@ -19,7 +19,7 @@ from .fit import FitImage
 from .workers import FrameWorker
 
 ENERGY = (("calm", "Calm"), ("mid", "Medium"), ("high", "Intense"))
-KINDS = (("all", "All visuals"), ("shadertoy", "Shadertoy"), ("milkdrop", "MilkDrop"))
+KINDS = (("all", "All visuals"), ("shadertoy", "Shadertoy"), ("milkdrop", "MilkDrop"), ("jaguar", "Jaguar CD VLM"))
 ORIGINS = {"builtin": "Built in", "pasted": "Pasted code", "file": "Imported file", "shadertoy-json": "Shadertoy JSON",
            "shadertoy-api": "Shadertoy link", "remix": "Remix"}
 
@@ -118,7 +118,7 @@ class ShaderManager(QWidget):
         self.kind = QComboBox()
         for k, v in KINDS:
             self.kind.addItem(v, k)
-        self.kind.setToolTip("Shadertoy shaders, MilkDrop presets, or both.")
+        self.kind.setToolTip("Shadertoy shaders, MilkDrop presets, the Jaguar CD's Virtual Light Machine, or all of them.")
         krow.addWidget(self.kind, 1)
         left.addLayout(krow)
         self.list = QListWidget()
@@ -221,10 +221,11 @@ class ShaderManager(QWidget):
         self.list.clear()
         want = self.kind.currentData()
         for sh in self.shaders.all():
-            if want in ("shadertoy", "milkdrop") and sh.is_milk != (want == "milkdrop"):
+            if want in ("shadertoy", "milkdrop", "jaguar") and source_of(sh) != want:
                 continue
             tag = dict(ENERGY).get(sh.energy, "")
-            it = QListWidgetItem(f"{sh.name}{' ⚠' if sh.warnings else ''}\n{'MilkDrop · ' if sh.is_milk else ''}"
+            fam = "MilkDrop · " if sh.is_milk else "Jaguar CD VLM · " if sh.is_jaguar else ""
+            it = QListWidgetItem(f"{sh.name}{' ⚠' if sh.warnings else ''}\n{fam}"
                                  f"{ORIGINS.get(sh.origin, sh.origin)}"
                                  f"{' · ' + sh.author if sh.author else ''} · {tag}"
                                  f"{' · ♪ reacts to music' if reacts_to_audio(sh) else ' · static'}")
@@ -254,16 +255,26 @@ class ShaderManager(QWidget):
         self.b_remove.setEnabled(bool(sh) and not sh.builtin)
         for b in (self.b_export, self.b_code, self.b_use, self.b_restart, self.b_play, self.b_remix):
             b.setEnabled(bool(sh))
-        self.b_remix.setEnabled(bool(sh) and not sh.is_milk)
+        self.b_remix.setEnabled(bool(sh) and not sh.is_engine)
         self.b_remix.setToolTip("MilkDrop presets already react to the music." if sh and sh.is_milk else
+                                "The Virtual Light Machine already reacts to the music." if sh and sh.is_jaguar else
                                 "Shader Remix Studio: make this visual react to the music (zoom, flash, colour, shake…).")
         self.b_code.setText("View/Edit Preset" if sh and sh.is_milk else "View/Edit Code")
+        if sh and sh.is_jaguar:                      # the original program, run as it is: no code to see or save
+            self.b_code.setEnabled(False)
+            self.b_export.setEnabled(False)
+            self.b_code.setToolTip("The VLM effects are Jeff Minter's original Jaguar program, run in an emulated "
+                                   "Jaguar: there's no code here to see or change.")
+        else:
+            self.b_code.setToolTip("")
         if sh:
             self.name.setText(sh.name)
             self.energy.setCurrentIndex(max(0, self.energy.findData(sh.energy)))
             bits = [ORIGINS.get(sh.origin, sh.origin)]
             if sh.is_milk:
                 bits.insert(0, "MilkDrop preset" + (f" ({sh.category})" if sh.category else ""))
+            if sh.is_jaguar:
+                bits.insert(0, "Jaguar CD Virtual Light Machine (1994), run in an emulated Atari Jaguar")
             if sh.author:
                 bits.append(f"by {sh.author}")
             if sh.passes:

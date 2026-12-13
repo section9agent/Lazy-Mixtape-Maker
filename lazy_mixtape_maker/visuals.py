@@ -22,7 +22,7 @@ import shutil
 
 import numpy as np
 
-from . import milkdrop
+from . import jaguar, milkdrop
 
 # ------------------------------------------------------------------ data location
 def data_dir() -> Path:
@@ -131,12 +131,23 @@ class Shader:
     passes: list[dict] = field(default_factory=list)
     # Set on remixes (see remix.py): {"base": {"name", "source", "passes"}, "spec": {...}} so the remix can be re-tuned.
     remix: dict = field(default_factory=dict)
-    kind: str = "shadertoy"         # shadertoy | milkdrop (source is then the .milk preset text)
+    kind: str = "shadertoy"         # shadertoy | milkdrop (source: the .milk preset text) | jaguar ("<bank>:<effect>")
     category: str = ""              # MilkDrop: the pack category it came from
 
     @property
     def is_milk(self) -> bool:
         return self.kind == "milkdrop"
+
+    @property
+    def is_jaguar(self) -> bool:
+        """A Jaguar CD Virtual Light Machine effect (run in an emulated Jaguar - see jaguar.py)."""
+        return self.kind == "jaguar"
+
+    @property
+    def is_engine(self) -> bool:
+        """Drawn by a visualiser of its own (MilkDrop, the VLM) rather than shader code: it reacts to the
+        music by itself and has no GLSL to remix or edit."""
+        return self.kind in ("milkdrop", "jaguar")
 
     @property
     def builtin(self) -> bool:
@@ -273,6 +284,12 @@ def validate(source: str, passes: list[dict] | None = None, kind: str = "shadert
     """None if the shader compiles (or the MilkDrop preset reads), otherwise what's wrong."""
     if kind == "milkdrop":
         return None if milkdrop.looks_like_preset(source) else "That doesn't look like a MilkDrop preset (.milk)."
+    if kind == "jaguar":
+        try:
+            jaguar.parse(source)
+            return None
+        except jaguar.JaguarError as e:
+            return str(e)
     if "mainImage" not in source:
         return "No mainImage function found - paste the Shadertoy 'Image' code."
     ctx = None
@@ -527,11 +544,14 @@ class ShaderLibrary:
 
     def all(self) -> list[Shader]:
         milk = list(milk_builtins().values()) if milkdrop.available() else []
-        return list(BUILTIN.values()) + milk + sorted(self._user.values(), key=lambda s: s.added)
+        vlm = list(vlm_builtins().values()) if jaguar.available() else []
+        return list(BUILTIN.values()) + milk + vlm + sorted(self._user.values(), key=lambda s: s.added)
 
     def get(self, sid: str) -> Shader | None:
         if sid and sid.startswith("milk:"):
             return milk_builtins().get(sid)
+        if sid and sid.startswith("vlm:"):
+            return vlm_builtins().get(sid)
         return BUILTIN.get(sid) or self._user.get(sid)
 
     # -- writing
@@ -1132,9 +1152,38 @@ def milk_builtins() -> dict[str, Shader]:
     return _MILK_CACHE["shaders"]
 
 
-VISUAL_SOURCES = [("all", "Shadertoy and MilkDrop"), ("shadertoy", "Shadertoy only"), ("milkdrop", "MilkDrop only")]
+# -------------------------------------------------------------------- the Jaguar CD's Virtual Light Machine
+_VLM_CACHE: dict = {}
+
+# How lively each bank is, for the "app chooses" mode (a gentle lean, see video.pick_visuals).
+_VLM_ENERGY = {1: "mid", 2: "high", 3: "mid", 4: "high", 5: "mid", 6: "high", 7: "calm", 8: "mid", 9: "high", 10: "calm"}
+
+
+def vlm_builtins() -> dict[str, Shader]:
+    """Every VLM effect: banks 1-9 and the hidden bank 10, 9 effects each ("vlm:<bank>-<effect>" ids)."""
+    if not _VLM_CACHE:
+        for b in range(1, jaguar.BANKS + 1):
+            for e in range(1, jaguar.EFFECTS + 1):
+                sid = f"vlm:{b}-{e}"
+                _VLM_CACHE[sid] = Shader(id=sid, name=jaguar.effect_name(b, e), source=f"{b}:{e}",
+                                         author="Jeff Minter", origin="builtin", energy=_VLM_ENERGY[b],
+                                         kind="jaguar", category=f"Bank {b}", added="0")
+    return _VLM_CACHE
+
+
+VISUAL_SOURCES = [("all", "Shadertoy, MilkDrop and the Jaguar VLM"), ("shadertoy", "Shadertoy only"),
+                  ("milkdrop", "MilkDrop only"), ("jaguar", "Jaguar CD VLM only")]
+
+
+def source_of(sh: Shader) -> str:
+    """Which family a visual is from: shadertoy | milkdrop | jaguar."""
+    return sh.kind if sh.kind in ("milkdrop", "jaguar") else "shadertoy"
 
 
 def visual_label(sh: Shader) -> str:
-    """A visual's name as the lists show it (MilkDrop presets are marked)."""
-    return f"{sh.name}  ◈ MilkDrop" if sh.is_milk else sh.name
+    """A visual's name as the lists show it (MilkDrop presets and VLM effects are marked)."""
+    if sh.is_milk:
+        return f"{sh.name}  ◈ MilkDrop"
+    if sh.is_jaguar:
+        return f"{sh.name}  ◆ Jaguar CD"
+    return sh.name

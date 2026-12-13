@@ -48,7 +48,7 @@ class VideoSettings:
     transition: dict = field(default_factory=lambda: TransitionParams().to_dict())    # default for every boundary
     transitions: dict[str, dict] = field(default_factory=dict)   # incoming track / marker uid -> its own settings
     use_video: bool = True           # video files in the mix / studio supply the picture instead of a visual
-    visual_source: str = "all"       # what the app picks from: all | shadertoy | milkdrop
+    visual_source: str = "all"       # what the app picks from: all | shadertoy | milkdrop | jaguar
     crf: int = 18                    # x264 quality (lower = better)
     preset: str = "medium"           # x264 speed preset
 
@@ -108,8 +108,9 @@ def pick_visuals(keys: list[str], energies: list[float | None], vs: VideoSetting
     (a gentle weight, not a filter, so it never collapses to two favourites)."""
     pool = [s for s in shaders.all() if not s.warnings or s.builtin] or list(BUILTIN.values())
     src = getattr(vs, "visual_source", "all")
-    if src in ("shadertoy", "milkdrop"):
-        pool = [s for s in pool if s.is_milk == (src == "milkdrop")] or pool   # none of that kind: use them all
+    if src in ("shadertoy", "milkdrop", "jaguar"):
+        from .visuals import source_of
+        pool = [s for s in pool if source_of(s) == src] or pool   # none of that kind: use them all
     ids = [s.id for s in pool]
     n = len(keys)
     if not n:
@@ -561,6 +562,7 @@ class GLRenderer:
         self.last_t = -1.0
         self.warnings: list[str] = []
         self.milk = None                       # MilkRenderer, made the first time a MilkDrop preset is drawn
+        self.vlm = None                        # jaguar.VLMRenderer, made the first time a Jaguar CD VLM effect is
 
     # -- shaders
     def instance(self, shader: Shader):
@@ -577,6 +579,18 @@ class GLRenderer:
         return got
 
     def draw_shader(self, shader: Shader, t: float, frame: int, slot: int, audio_t: float | None = None):
+        if shader.is_jaguar:
+            from .jaguar import JaguarError, VLMRenderer
+            try:
+                if self.vlm is None:
+                    self.vlm = VLMRenderer(self)
+                self.vlm.draw(shader, max(t, 0.0), slot, frame, audio_t)
+                return
+            except JaguarError as e:
+                msg = f"'{shader.name}' was replaced by a built-in visual: {str(e)[:200]}"
+                if msg not in self.warnings:
+                    self.warnings.append(msg)
+                shader = BUILTIN["builtin:plasma"]
         if shader.is_milk:
             from .milkdrop import MilkError, MilkRenderer
             try:
@@ -724,6 +738,12 @@ class GLRenderer:
             except Exception:  # noqa: BLE001
                 pass
             self.milk = None
+        if self.vlm is not None:
+            try:
+                self.vlm.release()
+            except Exception:  # noqa: BLE001
+                pass
+            self.vlm = None
         for _tex, fbo in self.scene:
             fbo.use()
             fbo.clear(0.0, 0.0, 0.0, 1.0)
@@ -738,6 +758,12 @@ class GLRenderer:
             except Exception:  # noqa: BLE001
                 pass
             self.milk = None
+        if self.vlm is not None:
+            try:
+                self.vlm.release()
+            except Exception:  # noqa: BLE001
+                pass
+            self.vlm = None
         for v in self.videos.values():
             v.close()
         try:
@@ -751,7 +777,19 @@ def preview_frame(shader: Shader, t: float = 4.0, size=(256, 144), renderer: GLR
     own = renderer is None
     r = renderer or GLRenderer(*size)
     try:
-        if shader.is_milk:    # (warms itself up)
+        if shader.is_jaguar:  # made in advance (each takes seconds of Jaguar time); drawn if one is missing
+            from PIL import Image
+            from . import jaguar
+            try:
+                b, e = jaguar.parse(shader.source)
+                im = Image.open(jaguar.thumb_path(b, e)).convert("RGB")
+                cw, ch = r.w, r.h
+                x0, y0, x1, y1 = jaguar.crop_for(cw, ch)
+                im = im.crop((int(x0 * im.width), int(y0 * im.height), int(x1 * im.width), int(y1 * im.height)))
+                return np.asarray(im.resize((cw, ch), Image.Resampling.BILINEAR)).copy()
+            except (OSError, jaguar.JaguarError):
+                r.draw_shader(shader, t, int(t * 30), 0)
+        elif shader.is_milk:    # (warms itself up)
             r.draw_shader(shader, t, int(t * 30), 0)
         elif shader.passes:   # feedback buffers need a run-up of frames
             n = min(60, max(1, int(t * 15)))

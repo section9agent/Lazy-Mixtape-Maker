@@ -80,6 +80,19 @@ the newest release, doesn't have). Build it with
 `packaging/milkdrop/presets` and `packaging/milkdrop/textures`) give the browser the full pack. Without
 libprojectM everything else works, and MilkDrop presets are drawn as a built-in visual instead.
 
+### Jaguar CD VLM visuals
+
+The 90 effects of Jeff Minter's Virtual Light Machine (Atari Jaguar CD, 1995) are a third kind of visual. The
+original program (`lazy_mixtape_maker/assets/jaguar/VLM.ABS`, from Atari's Jaguar developer samples) runs in
+[Virtual Jaguar](https://github.com/libretro/virtualjaguar-libretro) (libretro core, GPL-3), patched with
+`packaging/jaguar/virtualjaguar-lmm.patch` so the mix goes in through the Jaguar's I2S audio input. How the VLM is
+started, fed and switched follows [mwenge/vlm](https://github.com/mwenge/vlm), its reconstructed source; see
+`lazy_mixtape_maker/jaguar.py`.
+
+Running from source, build the core at commit `cf21e71` with the patch applied (`git apply`, then `make`) and put
+`virtualjaguar_libretro.so` / `.dylib` / `.dll` in `packaging/jaguar` (or point `LMM_JAGUAR_LIB` at it). Without it
+the VLM effects are drawn as a built-in visual instead. `tools/make_vlm_thumbs.py` remakes their thumbnails.
+
 ## Command line
 
 ```

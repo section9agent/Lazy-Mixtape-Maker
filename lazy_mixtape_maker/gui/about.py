@@ -41,6 +41,16 @@ CREDITS = [
      "https://github.com/projectM-visualizer/presets-milkdrop-texture-pack"),
     ("MilkDrop (Ryan Geiss / Nullsoft)", "the original music visualizer and its preset format", "BSD-3-Clause (MilkDrop 2 source)",
      "https://www.geisswerks.com/milkdrop/"),
+    ("Virtual Light Machine (Jeff Minter, 1995)", "the Jaguar CD's light synthesiser, run as it is (VLM.ABS from "
+                                                  "Atari's Jaguar developer samples) - by Jeff Minter / Llamasoft "
+                                                  "for Atari", "© Jeff Minter / Atari; included as a historical "
+                                                  "work", "https://github.com/jaguar64/samples/tree/master/VLM"),
+    ("VLM source reconstruction (mwenge)", "how the VLM is started, fed music and switched between effects",
+     "no licence stated (used as documentation; none of it is copied in)",
+     "https://github.com/mwenge/vlm"),
+    ("Virtual Jaguar (libretro core)", "the emulated Atari Jaguar the VLM runs in (patched to take the music in "
+                                       "through the Jaguar's I2S input)", "GPL-3.0",
+     "https://github.com/libretro/virtualjaguar-libretro"),
     ("PyInstaller", "packaging the app so it runs without Python", "GPL-2.0 with exception for built apps", "https://pyinstaller.org"),
     ("Shadertoy", "the visuals library idea and the shaders themselves - every shader belongs to its author, "
                   "who is named on the shader's Shadertoy page", "per-shader (see each shader's page)", "https://www.shadertoy.com"),

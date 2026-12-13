@@ -31,6 +31,7 @@ Works with **mp3, wav, flac and m4a** audio files, and with **video files** (mp4
 19. [Stems and stem transitions](#stems-and-stem-transitions)
 20. [Mashup Studio](#mashup-studio)
 21. [MilkDrop visuals](#milkdrop-visuals)
+22. [Jaguar CD VLM visuals](#jaguar-cd-vlm-visuals)
 
 ---
 
@@ -275,7 +276,7 @@ Settings are in the **Visuals** tab at the bottom:
 | **One visual for the whole video** | One visual throughout. |
 
 - **Pick different random visuals** reshuffles the random choices.
-- **The app picks from**: **Shadertoy and MilkDrop** (the default), **Shadertoy only** or **MilkDrop only**. This decides what "Let the app choose" and "Random" draw from. You can still give any song any visual by hand. See [MilkDrop visuals](#milkdrop-visuals).
+- **The app picks from**: **Shadertoy, MilkDrop and the Jaguar VLM** (the default), **Shadertoy only**, **MilkDrop only** or **Jaguar CD VLM only**. This decides what "Let the app choose" and "Random" draw from. You can still give any song any visual by hand. See [MilkDrop visuals](#milkdrop-visuals) and [Jaguar CD VLM visuals](#jaguar-cd-vlm-visuals).
 - **Size**: 854×480, 1280×720, 1920×1080 or 1080×1080 (square). **Frame rate**: 24, 30 or 60 fps.
 - **Show cover art, artist and title** turns the lower-left card on or off for this video. See also [Settings](#13-settings).
 
@@ -310,11 +311,11 @@ Video export needs a graphics card or driver with **OpenGL 3.3**. Rendering take
 
 ## 11. Shader library: managing visuals
 
-There are two kinds of visuals: *Shadertoy* shaders (small programs that draw animated pictures) and *MilkDrop* presets (the classic music visualizer, see [MilkDrop visuals](#milkdrop-visuals)). MilkDrop presets are marked **◈ MilkDrop** in every visual list. Eight Shadertoy visuals are built in. You can add more from [shadertoy.com](https://www.shadertoy.com). They are saved on your computer and work offline afterwards. Music-reactive shaders react to your mix.
+There are three kinds of visuals: *Shadertoy* shaders (small programs that draw animated pictures), *MilkDrop* presets (the classic music visualizer, see [MilkDrop visuals](#milkdrop-visuals)) and the *Jaguar CD VLM*'s 90 effects (see [Jaguar CD VLM visuals](#jaguar-cd-vlm-visuals)). MilkDrop presets are marked **◈ MilkDrop** and VLM effects **◆ Jaguar CD** in every visual list. Eight Shadertoy visuals are built in. You can add more from [shadertoy.com](https://www.shadertoy.com). They are saved on your computer and work offline afterwards. Music-reactive shaders react to your mix.
 
 Open the **Shader library** tab (bottom of the main window, or inside the Visualization Studio).
 
-- **List**: every visual with a thumbnail. **Show** above it picks **All visuals**, only **Shadertoy** or only **MilkDrop**.
+- **List**: every visual with a thumbnail. **Show** above it picks **All visuals**, only **Shadertoy**, only **MilkDrop** or only **Jaguar CD VLM**.
 - **Add MilkDrop…** opens the MilkDrop browser (also in the **Visuals** tab).
 - **Live preview**: the selected visual animates on the right. Use **Pause** and **Restart**.
 - **Name**: rename your own visuals (built-ins can't be renamed).
@@ -391,7 +392,7 @@ Instead of a visual, a song's section can show a video of your own. Select a mar
 - **Visual blend**: how many seconds the visuals take to blend at each song change (the *Length* of a transition set to Automatic).
 - **Default transition between songs**: one of the 20 transitions with all its controls (see [Video transitions](#video-transitions)). Select a song to give *its* transition different settings under **Transition into this song**.
 - **Video files**: if the file you opened is a video, its own picture is shown, in sync with its sound (**Use the file's own video as the picture** turns it off). Pick a visual for a song to replace it, or **Video clip…** to show another video file (looped) for that song.
-- **The app picks from**: Shadertoy and MilkDrop, Shadertoy only or MilkDrop only.
+- **The app picks from**: Shadertoy, MilkDrop and the Jaguar VLM, or just one of them.
 - **Size**, **Frame rate**, **Pick different random visuals**.
 - **Show cover art, artist and title** (lower left) can be turned off for this project. Each marker can have its own cover image; markers without one get a plain coloured tile with the song's initial.
 - Before the first marker, the video shows the audio file's own title.
@@ -638,4 +639,23 @@ You can also paste a preset's text into **Add from Shadertoy…** (the Paste cod
 
 ### If a preset doesn't draw
 A preset projectM can't read is replaced by a built-in visual, and the export tells you which one. If the browser says MilkDrop isn't available, the app couldn't load projectM. That only happens when running from source without it (see the README).
+
+## Jaguar CD VLM visuals
+
+The **Virtual Light Machine** (VLM) is the light synthesiser Jeff Minter wrote for the Atari Jaguar CD in 1995. It was built into the Jaguar CD's audio CD player: put on a music CD and it painted the screen with shapes, particles, plasma and video feedback, all driven by the music. The app has all of it as visuals: the 9 banks of 9 effects you could pick on the Jaguar, plus the 9 effects of a **hidden 10th bank** that the CD player only ever showed behind its start-up screen. That's 90 visuals, named like **VLM Bank 3 · Effect 7** and marked **◆ Jaguar CD**.
+
+Nothing here is a copy or an imitation. The app runs Jeff Minter's original program inside an **emulated Atari Jaguar** (Virtual Jaguar) and feeds your mix into the Jaguar's audio input, where the CD drive's sound would arrive. The Jaguar's DSP analyses the music and its graphics chip draws every frame, exactly as on the real machine.
+
+- **Using them**: like any visual. The app can pick them for songs, you can give one to a song in the **Visual** tab or use one for the whole video, and they work in the Visualization Studio, the video preview and video exports. **The app picks from** can limit the app's picks to **Jaguar CD VLM only**.
+- **They react to your mix.** Each effect hears the stretch of the mix it's showing, so beats, bass and quiet parts all come through. Effects build up over a few seconds, so when an effect starts (or you jump around in a preview) the app runs it through the 2 seconds of music before that moment first, so it looks the way it would if it had been running all along.
+- **Blends**: when two songs both use VLM effects, two Jaguars run side by side through the cross-fade, and an effect keeps running unbroken as it fades out.
+- **Bank 9 is played for you.** On the Jaguar, bank 9's effects only came alive when you played them on the joypad (the manual: *hold down the B button to initiate a geometric effect and use the joypad to manipulate that effect*). The app plays them: it holds B and moves the stick to a new direction on each beat it hears.
+- **Bank 10** was the background of the Jaguar CD player's start-up screen, so its effects include the big red **JAGUAR** logo, just as they did there.
+- **Level**: the VLM was tuned for CDs of the mid-90s played at full volume, which were louder than the level the app brings songs to. So the Jaguar hears your mix a little hotter (6 dB, softly limited) than you do, which keeps its effects as bright and busy as they were meant to be. Your audio isn't changed.
+- **The picture**: the Jaguar drew a 4:3 picture, so on a widescreen video the top and bottom are trimmed to fill the screen (nothing is stretched). It's upscaled smoothly from the Jaguar's own resolution, so it keeps its 1990s look.
+- **Previews**: every effect has a thumbnail in the visual lists, and the Shader library's live preview runs the real thing.
+- **Nothing to edit**: the effects are the original program, so there's no code to view, export or remix (Remix isn't offered: they already react to the music).
+- **Speed**: each effect runs a whole Jaguar (60 frames a second, like the real one). Any recent computer, including the Steam Deck, keeps up with live previews. Exports simply take as long as they need.
+
+If an effect can't be drawn (only when running from source without the emulator built, see the README), it's replaced by a built-in visual and the export tells you so.
 
