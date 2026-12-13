@@ -152,6 +152,8 @@ def test_the_shader_library_shows_them(tmp_path, monkeypatch):
     from lazy_mixtape_maker.gui.shader_manager import ShaderManager
     lib = ShaderLibrary()
     thumbs = ThumbCache()
+    for e in range(1, 10):                                          # (ahead of the slow MilkDrop ones in the queue)
+        thumbs.get(lib.get(f"vlm:2-{e}"))
     m = ShaderManager(lib, thumbs)
     try:
         m.show()
