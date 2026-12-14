@@ -130,3 +130,24 @@ def test_play_button_previews_just_a_transition(session, tmp_path, monkeypatch):
     w._player.pause()
     w.state.dirty = False
     w.close()
+
+
+def test_jumping_around_never_drops_a_card_on_screen():
+    """The song cards are kept least-recently-used: seeking back to a blend between two old songs used to drop the
+    incoming song's card while fetching the outgoing one's, and the preview crashed on the released texture."""
+    try:
+        from lazy_mixtape_maker.video import GLRenderer
+        r = GLRenderer(64, 36)
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"no OpenGL: {e}")
+    from PIL import Image
+    try:
+        mk = lambda: Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+        for i in range(8):                                    # songs 0..7 shown one after another
+            r.card(f"s{i}", mk)
+        a = r.card("s1", mk)                                  # back to the blend 0 -> 1: song 1 comes in ...
+        b = r.card("s0", mk)                                  # ... and song 0 goes out
+        r.composite(0.0, a, 1.0, b, 1.0)                      # both still alive
+        assert r.cards.get("s1") is a
+    finally:
+        r.release()

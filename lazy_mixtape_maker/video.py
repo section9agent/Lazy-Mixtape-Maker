@@ -675,8 +675,10 @@ class GLRenderer:
 
     # -- cards
     def card(self, key: str, make) -> tuple:
-        got = self.cards.get(key)
-        if got is None:
+        got = self.cards.pop(key, None)
+        if got is not None:
+            self.cards[key] = got        # most recently used goes last, so the cards on screen are never the ones dropped
+        else:
             from PIL import Image
             img = make().transpose(Image.Transpose.FLIP_TOP_BOTTOM)  # GL textures start at the bottom row
             tex = self.ctx.texture(img.size, 4, img.tobytes())
@@ -684,7 +686,7 @@ class GLRenderer:
             m = int(36 * self.h / 720)
             rect = (m / self.w, m / self.h, (m + img.width) / self.w, (m + img.height) / self.h)
             got = (tex, rect)
-            if len(self.cards) > 6:  # keep a few, drop the oldest
+            if len(self.cards) > 6:  # keep a few, drop the one used longest ago
                 old = next(iter(self.cards))
                 self.cards.pop(old)[0].release()
             self.cards[key] = got
