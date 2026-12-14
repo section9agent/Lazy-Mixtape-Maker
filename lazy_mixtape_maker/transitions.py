@@ -129,7 +129,15 @@ uniform float tTime;
 uniform float tBpm;
 uniform vec2  res;
 
-float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// An integer hash: bit-for-bit the same on every graphics chip. (The usual fract(sin(x) * 43758.5) depends on how
+// precisely the chip does sin() of a big number, and Apple's GPUs don't always agree with themselves on that.)
+// p is always whole numbers here.
+float hash(vec2 p){
+    uvec2 q = uvec2(ivec2(floor(p)));
+    uint h = (q.x * 1597334677u) ^ (q.y * 3812015801u);
+    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+    return float(h >> 8) * (1.0 / 16777216.0);
+}
 float vnoise(vec2 p){
     vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
     return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);

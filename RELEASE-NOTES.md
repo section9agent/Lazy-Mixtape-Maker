@@ -15,6 +15,7 @@
 ## Fixes
 - Stems in stem transitions now follow the song's fades exactly, so a song with Remove vocals never lets a ghost of its singer through a blend.
 - The video preview could crash when jumping back to a blend between two songs it had shown earlier (a song card was released while still on screen).
+- The **Glitch slices**, **Dissolve** and other random-looking transitions now look exactly the same on every computer. On some Macs their random pattern came out differently from one run to the next (it relied on how precisely the graphics chip works out a sine), which also failed the macOS build's tests.
 - The Shader library dated the Jaguar CD VLM 1994; it's 1995, like everywhere else.
 
 ## Downloads
