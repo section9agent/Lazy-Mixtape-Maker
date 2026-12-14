@@ -274,7 +274,7 @@ class ShaderManager(QWidget):
             if sh.is_milk:
                 bits.insert(0, "MilkDrop preset" + (f" ({sh.category})" if sh.category else ""))
             if sh.is_jaguar:
-                bits.insert(0, "Jaguar CD Virtual Light Machine (1994), run in an emulated Atari Jaguar")
+                bits.insert(0, "Jaguar CD Virtual Light Machine (1995), run in an emulated Atari Jaguar")
             if sh.author:
                 bits.append(f"by {sh.author}")
             if sh.passes:
