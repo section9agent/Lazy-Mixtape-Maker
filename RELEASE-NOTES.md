@@ -1,17 +1,21 @@
-# Lazy Mixtape Maker 6.3
+# Lazy Mixtape Maker 6.4
 
-## Jaguar CD VLM visuals
-The **Virtual Light Machine**, Jeff Minter's light synthesiser from the 1995 Atari Jaguar CD, is now a family of visuals alongside Shadertoy and MilkDrop.
+## Remove vocals
+- A new **Remove vocals** switch on every song (in the **Song** tab) plays it as an instrumental, all the way through, blends included.
+- It's a setting of the song itself, independent of every effect and of the transition effects switch.
+- A song that's already been split into stems just has its vocal stem turned off, instantly. One that hasn't offers to split it when you tick the box (or with **Split this song into stems…**); until then it keeps its vocals and the Song tab says why.
+- Marked *no vocals* in the song list and on the timeline; saved with the mix, undoable, and kept through **New mix**.
+- Needs the **-Stems** download (the stem engine).
 
-- **All 90 effects**: the 9 banks × 9 effects you could pick on the Jaguar, plus the 9 effects of the **hidden 10th bank** that the CD player only showed behind its start-up screen. They're named like **VLM Bank 3 · Effect 7** and marked **◆ Jaguar CD**.
-- **The real thing**: the app runs Jeff Minter's original program in an **emulated Atari Jaguar** and feeds your mix into the Jaguar's audio input, where the CD drive's sound would arrive. The Jaguar's own DSP analyses the music and its graphics chip draws every frame.
-- **Reacts to your mix**: each effect hears the part of the mix it's showing. When an effect starts, or you jump around in a preview, it first runs through the 2 seconds of music before, so it's already built up.
-- **Works everywhere visuals do**: the app's picks, a song's **Visual** tab, the whole video, the Visualization Studio, the video preview and exports. Blends between two VLM effects run two Jaguars side by side.
-- **Previews**: a thumbnail for every effect, and live previews in the Shader library.
-- **Pick only these**: **The app picks from** and the Shader library's **Show** list have a new **Jaguar CD VLM** choice.
-- **Bank 9 is played for you**: on the Jaguar these effects only came alive when you played them on the joypad, so the app does: B held, and the stick moved on each beat.
-- **Bank 10** was the backdrop of the Jaguar CD player's start-up screen, so its effects show the big red **JAGUAR** logo.
-- The Jaguar's 4:3 picture fills widescreen videos by trimming the top and bottom (never stretched).
+## Play renders only when the sound changed
+- Pressing Play with **4 songs** or **Whole mix** (and **1 transition**) reuses the preview already made unless something you'd hear changed. Renames, markers, visuals, video settings and selections no longer throw it away.
+- Undo back to how it sounded and the earlier preview is good again, straight away.
+- The last dozen short previews are kept, so going back to a part you've heard plays at once.
+
+## Fixes
+- Stems in stem transitions now follow the song's fades exactly, so a song with Remove vocals never lets a ghost of its singer through a blend.
+- The video preview could crash when jumping back to a blend between two songs it had shown earlier (a song card was released while still on screen).
+- The Shader library dated the Jaguar CD VLM 1994; it's 1995, like everywhere else.
 
 ## Downloads
 - **Windows, macOS, Linux:** the standard app.

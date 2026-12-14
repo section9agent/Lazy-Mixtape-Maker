@@ -155,6 +155,19 @@ class TrackTab(_Tab):
                                 "grid (like ACID's Beatmapper)")
         self.b_beats.clicked.connect(lambda: self.window().beat_mapper() if hasattr(self.window(), "beat_mapper") else None)
         lay.addWidget(self.b_beats)
+        self.novox = QCheckBox("Remove vocals")
+        self.novox.setToolTip("Play this whole song without its singer (an instrumental), blends included. "
+                              "It's a setting of the song, separate from the effects.\n"
+                              "It uses the song's stems: if it hasn't been split into stems yet, it's split first.")
+        self.novox.toggled.connect(self._novox)
+        self.novox_note = QLabel()
+        self.novox_note.setWordWrap(True)
+        self.novox_note.setStyleSheet("color:#8b93a1")
+        self.b_novox_split = QPushButton("Split this song into stems…")
+        self.b_novox_split.clicked.connect(self._novox_split)
+        lay.addWidget(self.novox)
+        lay.addWidget(self.novox_note)
+        lay.addWidget(self.b_novox_split)
         box = QGroupBox("Which part of the song plays")
         form = QFormLayout(box)
         self.start = _spin(0, 99999, 0.5, 2, " s")
@@ -183,9 +196,10 @@ class TrackTab(_Tab):
         i = self.idx()
         t = self.state.selected_track()
         for w in (self.start, self.end, self.sections, self.b_start, self.b_end, self.b_auto, self.b_edit_info,
-                  self.b_beats):
+                  self.b_beats, self.novox):
             w.setEnabled(t is not None)
         self.sections.clear()
+        self._novox_state(t)
         if t is None:
             self.title.setText("Select a song in the list or timeline")
             self.info.setText("")
@@ -216,6 +230,33 @@ class TrackTab(_Tab):
         for s in an.sections:
             QListWidgetItem(f"{fmt_time(s.start)}  {s.label}  ({fmt_time(s.end - s.start)})", self.sections)
         self.b_auto.setEnabled(not t.auto_bounds)
+
+    def _novox_state(self, t):
+        from .. import stems
+        self.novox.blockSignals(True)
+        self.novox.setChecked(bool(t is not None and t.no_vocals))
+        self.novox.blockSignals(False)
+        waiting = bool(t is not None and t.no_vocals and not stems.cached(t.song_id))
+        self.novox_note.setVisible(waiting)
+        self.b_novox_split.setVisible(waiting and stems.available())
+        if waiting:
+            self.novox_note.setText("The vocals stay in until this song is split into stems." if stems.available() else
+                                    "Removing vocals needs the stem engine, which comes with the Stems download "
+                                    "of Lazy Mixtape Maker. Until then the song plays with its vocals.")
+
+    def _novox(self, on):
+        if self._busy or self.idx() < 0:
+            return
+        from .. import stems
+        i, t = self.idx(), self.state.selected_track()
+        self.state.edit(lambda p, lib: planmod.set_no_vocals(p, lib, i, on))
+        if on and t is not None and not stems.cached(t.song_id) and stems.available():
+            self.state.stems_wanted.emit([t.song_id])     # asks first, then splits it
+
+    def _novox_split(self):
+        t = self.state.selected_track()
+        if t is not None:
+            self.state.stems_wanted.emit([t.song_id])
 
     def _set_bounds(self):
         if self._busy or self.idx() < 0:

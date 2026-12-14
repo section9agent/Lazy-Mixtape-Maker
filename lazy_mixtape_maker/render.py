@@ -203,9 +203,10 @@ def _linkwitz_riley(x: np.ndarray, sr: int):
 
 
 def _shape_track(x: np.ndarray, slot: Slot, sr: int, t_in: str | None = None, t_out: str | None = None,
-                 stems: dict | None = None) -> np.ndarray:
+                 stems: dict | None = None, no_vocals: bool = False) -> np.ndarray:
     """Apply the fades of the transitions on both sides of a song. t_in / t_out are the transition types to
-    use (after any fall-back); `stems` holds the song's stems, already stretched in step with `x`."""
+    use (after any fall-back); `stems` holds the song's stems, already stretched in step with `x`.
+    no_vocals: take the vocals stem out for the whole song (it must be in `stems`)."""
     n = x.shape[1]
     L_in, L_out = slot.overlap_in, slot.overlap_out
     if L_in <= 0:
@@ -215,7 +216,8 @@ def _shape_track(x: np.ndarray, slot: Slot, sr: int, t_in: str | None = None, t_
     lo = np.ones(n)
     hi = np.ones(n)
     g = None                                         # per-stem gains, when a stem transition is involved
-    if t_in in STEM_KINDS or t_out in STEM_KINDS:
+    no_vocals = no_vocals and "vocals" in (stems or {})
+    if t_in in STEM_KINDS or t_out in STEM_KINDS or no_vocals:
         g = {s: np.ones(n) for s in STEM_NAMES}
     if t_in in STEM_KINDS:
         for s, c in stem_curves(t_in, L_in)[1].items():
@@ -243,18 +245,24 @@ def _shape_track(x: np.ndarray, slot: Slot, sr: int, t_in: str | None = None, t_
         y = low * lo + high * hi
     else:
         y = x * lo
+    if no_vocals:
+        g["vocals"][:] = 0.0                         # the singer is out all the way through, blends included
     if g is not None:
         # The stems of a song never add up to it exactly, so the song itself stays the base: everything follows
         # the "other" gain, and each stem that should be louder or quieter than that is added or taken away.
+        # A stem goes through the same fades as the song (on the side of a normal blend those still apply), and
+        # through the same band split when there is one (it shifts phase; the stem must follow suit).
         rest = g["other"]
         y = y * rest
         for s, audio in (stems or {}).items():
             d = g[s] - rest
             if s == "other" or not np.any(d):
                 continue
-            if swap:                                 # the band split shifts phase; the stem must follow suit
+            if swap:
                 sl, sh = _linkwitz_riley(audio, sr)
-                audio = sl + sh
+                audio = sl * lo + sh * hi
+            else:
+                audio = audio * lo
             y = y + audio * d
     return (y * edge).astype(np.float32)
 
@@ -339,7 +347,17 @@ def render_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str
             part = (max(0, w0 - slot.start - sr), min(slot.length, w1 - slot.start + sr))
         t_in = kinds.get(id(slot.trans_in)) if slot.trans_in else None
         t_out = kinds.get(id(slot.trans_out)) if slot.trans_out else None
-        want = sorted({s for k in (t_in, t_out) if k in STEM_KINDS for s in stems_needed(k)})
+        want = {s for k in (t_in, t_out) if k in STEM_KINDS for s in stems_needed(k)}
+        no_vocals = False
+        if getattr(t, "no_vocals", False):
+            from . import stems as stemmod
+            if "vocals" in (stemmod.cached(t.song_id) or {}):
+                want.add("vocals")
+                no_vocals = True
+            elif notes is not None:
+                notes.append(f"\"{lib[t.song_id].title or t.song_id}\" still has its vocals: it hasn't been split into "
+                             "stems yet.")
+        want = sorted(want)
         st = {}
         if want:
             from . import stems as stemmod
@@ -357,7 +375,7 @@ def render_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str
         gain = np.float32(10 ** (t.gain_db / 20))
         x = x * gain
         st = {k: v * gain for k, v in st.items()}
-        x = _shape_track(x, slot, sr, t_in, t_out, st)
+        x = _shape_track(x, slot, sr, t_in, t_out, st, no_vocals=no_vocals)
         buf = np.concatenate([x, np.zeros((2, tail), dtype=np.float32)], axis=1)
         buf = _apply_effects(buf, t, n, t.bpm or plan.master_bpm, sr,
                              mute_start=bool(slot.trans_in and not slot.trans_in.fx),

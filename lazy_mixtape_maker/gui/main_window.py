@@ -89,6 +89,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.progress: QProgressDialog | None = None
         self.tmp = Path(tempfile.mkdtemp(prefix="lmm_preview_"))
         self._preview_n = 0
+        self._pv_cache: dict = {}        # short previews already made: (scope, t0, t1, audio rev) -> file
         self._player = None
         self._preview_is_full = False      # what's loaded plays in step with the timeline
         self._pv = None                    # the loaded preview: {"scope", "t0", "t1", "rev", "path"}
@@ -389,6 +390,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self._preview_n += 1
         out = self.tmp / f"preview_{self._preview_n}.wav"
         rev = self.state.audio_rev
+        key = self.state.audio_key()
         notes: list = []
 
         def job(cb, cancel):
@@ -397,16 +399,18 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
             return str(out)
 
         def done(path):
-            if full and window is None:
+            if full and window is None and self.state.audio_key() == key:   # (still how the mix sounds)
                 self.state.preview_path = path
             if full:
                 t0, t1 = window if window else (0.0, 1e12)
                 self._pv = {"scope": scope, "t0": t0, "t1": t1, "rev": rev, "path": path}
+                if window is not None:
+                    self._remember_pv((scope, round(t0, 3), round(t1, 3), rev), path)
             self._start_audio(path, full, then_at)
             if notes:
                 self.statusBar().showMessage(notes[0] if len(notes) == 1 else
-                                             f"{len(notes)} stem transitions played as normal blends: those songs "
-                                             "haven't been split into stems (Mix > Split songs into stems).", 12000)
+                                             f"{len(notes)} things need songs split into stems first (Mix > Split "
+                                             "songs into stems): until then they play as normal.", 12000)
 
         what = {"transition": "Rendering the transition…", "four": "Rendering 4 songs…"}.get(scope, "Rendering preview…")
         self.run_task(what, job, done)
@@ -484,7 +488,24 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         win = preview_window(self.state.plan, scope, at)
         self.timeline.set_playhead(win[0])
         self.time_label.setText(fmt_time(win[0]))
+        rev = self.state.audio_rev
+        path = self._pv_cache.get((scope, round(win[0], 3), round(win[1], 3), rev))
+        if path and Path(path).exists():                        # made before, and nothing heard has changed since
+            self._pv = {"scope": scope, "t0": win[0], "t1": win[1], "rev": rev, "path": path}
+            self._start_audio(path, True, 0.0)
+            self._update_actions()
+            return
         self._render_preview(self.state.plan, True, 0.0, window=win, scope=scope)
+
+    def _remember_pv(self, key, path):
+        """Keep the last few short previews, so going back to one plays it straight away; older and out-of-date
+        ones are deleted."""
+        rev = key[3]
+        for k in [k for k in self._pv_cache if k[3] != rev] + list(self._pv_cache)[:-11]:
+            old = self._pv_cache.pop(k, None)
+            if old and old != path and not (self._pv and self._pv["path"] == old):
+                Path(old).unlink(missing_ok=True)
+        self._pv_cache[key] = path
 
     def stop(self):
         self._player.pause()
@@ -995,6 +1016,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
             start = slots[i].start / SR
             it = QListWidgetItem(f"{i + 1}.  {an.title}\n      {an.artist + '  ·  ' if an.artist else ''}"
                                  f"{an.camelot}  ·  {an.bpm:.0f} BPM  ·  at {fmt_time(start)}"
+                                 + ("  ·  no vocals" if t.no_vocals else "")
                                  + ("" if t.song_id in st.paths else "   — FILE NOT FOUND"))
             pm = QPixmap(12, 12)
             pm.fill(track_color(i, False))

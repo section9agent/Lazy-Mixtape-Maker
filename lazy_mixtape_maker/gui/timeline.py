@@ -290,6 +290,8 @@ class TimelineWidget(QWidget):
             p.drawText(rect.adjusted(8 + dx, 5 + dx, -8, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, lab)
         p.setFont(QFont(self.font().family(), 8))
         sub = f"{an.artist + '  ·  ' if an.artist else ''}{an.camelot}  ·  {(t.bpm or self.state.plan.master_bpm):.0f} BPM"
+        if t.no_vocals:
+            sub += "  ·  no vocals"
         if t.pitch:
             sub += f"  ·  {t.pitch:+d} st"
         if i == st.sel or rect.width() > 150:

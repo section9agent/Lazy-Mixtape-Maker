@@ -110,7 +110,8 @@ Use **Generate mix** (Ctrl+G) to build, or rebuild, the mix. Rebuilding replaces
 | **Whole mix** | Everything, starting at the playhead. | Listening right through. |
 
 - A short preview sounds exactly like that part of the finished mix. Its playhead moves along the mix's own timeline, so you can see where you are. Click inside it to jump around in it. Click outside it and the next Play makes a new preview there. If it was playing, that starts straight away.
-- When a short preview ends, the playhead goes back to its start, so Play hears it again. Editing the mix makes it out of date, and the next Play renders it afresh.
+- When a short preview ends, the playhead goes back to its start, so Play hears it again.
+- **Play only renders when the sound has changed.** A preview (any of the three) is kept until you change something you'd hear: a song, a blend, an effect, the trim, the tempo, Remove vocals, stems being split. Renaming a song, markers, visuals and other video settings, or selecting things don't count, and neither does an edit you've undone: the preview made before it plays straight away again. The last dozen short previews are kept, so going back to a transition you've already heard doesn't render it again either.
 - **Stop** returns to the start (of the short preview, or of the mix).
 - Click the ruler or empty timeline space to move the playhead.
 - The app remembers your choice of Preview.
@@ -166,6 +167,7 @@ Movements snap to beats.
 - **Back to the AI's choice**: resets the trim.
 - Shows the song's tempo, the speed it plays at, and its key (and any pitch shift). A song you've beat-mapped shows its tempo to two decimals and *(beat-mapped by you)*.
 - **Beat mapper…**: set the song's beats by hand (see below).
+- **Remove vocals**: plays the whole song without its singer, an instrumental. It's a setting of the song itself, separate from its effects (they still apply, and the **Effects at this transition** switch doesn't touch it), and it holds everywhere the song plays, its blends included. It works from the song's stems: a song that's already been split just has its vocal stem turned off, straight away. One that hasn't been split is offered for splitting when you tick the box (or later with **Split this song into stems…**); until it's split, it plays with its vocals and the Song tab says why. Needs the **-Stems** download. The song list and timeline mark the song *no vocals*. **New mix** keeps it on for that song. It can be undone, and it's saved with the mix.
 
 ### Beat mapper: set a song's beats by hand
 The AI finds every song's tempo and where its beats fall, but now and then it gets one wrong: a swung song, a live drummer, a long ambient intro. The beat mapper lets you show it, the way ACID did. Open it with the **Beat mapper…** button in the Song tab, **Mix → Beat mapper…** or **Ctrl+B**; it opens on the selected song.

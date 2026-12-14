@@ -264,3 +264,118 @@ def test_gui_offers_stem_styles_and_splitting(tmp, monkeypatch):
     assert tab.stems_btn.isHidden() and "have been split" in tab.stems_note.text()
     st.dirty = False
     w.close()
+
+
+def _novox_mix(tmp, on_a, on_b, kind="eq_swap", split=True):
+    a, b = make(tmp, "a", 120.0), make(tmp, "b", 120.0)
+    if not split:
+        import shutil
+        shutil.rmtree(stems.song_dir(file_id(b)))
+    s, _ = new_session([a, b], MixSettings(order="given", key_match=False, transition_style="eq_swap", use_effects=False))
+    planmod.set_transition(s.plan, s.library, 0, kind, 32)
+    planmod.set_no_vocals(s.plan, s.library, 0, on_a)
+    planmod.set_no_vocals(s.plan, s.library, 1, on_b)
+    notes = []
+    mix = render.render_mix(s.plan, s.library, s.paths, notes=notes)
+    sl = timeline(s.plan)
+    return mix, sl[1].start, sl[1].overlap_in, notes
+
+
+@pytest.mark.parametrize("kind", ["eq_swap", "crossfade", "stem_blend"])
+def test_remove_vocals_takes_the_singer_out_everywhere(tmp_path, kind):
+    """With "Remove vocals" on, a song's vocal stem is gone from the whole song: on its own and all through a
+    blend, whichever kind (no ghost of it where the song fades); its music and the other song are untouched."""
+    mix, start, L, notes = _novox_mix(tmp_path, True, False, kind)
+    va, vb, ba = TONES["a"][1], TONES["b"][1], TONES["a"][0]
+    solo_a = (start - 5 * SR, start - SR)
+    assert level(mix, va, *solo_a) < 0.01                                   # song A alone: no singer
+    assert level(mix, ba, *solo_a) > 0.05                                   # ... its bass is still there
+    for u0, u1 in ((0.1, 0.4), (0.4, 0.7), (0.7, 0.95)):                     # through the blend: no ghost vocal
+        assert level(mix, va, start + int(u0 * L), start + int(u1 * L)) < 0.012
+    assert level(mix, vb, start + L + SR, start + L + 5 * SR) > 0.07        # song B keeps its singer
+    assert not notes
+
+
+def test_remove_vocals_waits_for_the_stems(tmp_path):
+    mix, start, L, notes = _novox_mix(tmp_path, False, True, split=False)
+    assert level(mix, TONES["b"][1], start + L + SR, start + L + 5 * SR) > 0.07   # still singing
+    assert notes and "hasn't been split" in notes[0]
+
+
+def test_remove_vocals_is_saved_and_survives_a_new_mix(tmp_path):
+    from lazy_mixtape_maker.plan import MixPlan
+    a, b = make(tmp_path, "a", 120.0), make(tmp_path, "b", 120.0)
+    s, _ = new_session([a, b], MixSettings(order="given", key_match=False))
+    planmod.set_no_vocals(s.plan, s.library, 1, True)
+    back = MixPlan.from_dict(json.loads(json.dumps(s.plan.to_dict())))
+    assert [t.no_vocals for t in back.tracks] == [False, True]
+    d = s.plan.to_dict(); d["tracks"][0]["from_the_future"] = 1           # a newer version's file still opens
+    assert MixPlan.from_dict(d).tracks[0].song_id == s.plan.tracks[0].song_id
+
+
+def test_song_tab_remove_vocals(tmp, monkeypatch):
+    """The Song tab's Remove vocals: on its own (not an effect), asks to split an unsplit song, says why it still has
+    vocals until then, and stays on through New mix."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ.setdefault("LMM_AUDIO_BACKEND", "null")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    from lazy_mixtape_maker.gui import panels
+    from test_oct30 import _mix_window
+    w, _ = _mix_window(tmp)
+    tab = w.findChild(panels.TrackTab)
+    st = w.state
+    st.select(0)
+    assert tab.novox.isEnabled() and not tab.novox.isChecked() and tab.novox_note.isHidden()
+    fx_before = list(st.plan.tracks[0].effects)
+
+    asked = []
+    monkeypatch.setattr(w, "split_stems", lambda ids: asked.append(ids))
+    st.stems_wanted.disconnect()
+    st.stems_wanted.connect(w.split_stems)
+    monkeypatch.setattr(stems, "available", lambda: False)      # no engine: a note, no question
+    tab.novox.setChecked(True)
+    assert st.plan.tracks[0].no_vocals and st.plan.tracks[0].effects == fx_before and not asked
+    assert not tab.novox_note.isHidden() and "Stems download" in tab.novox_note.text() and tab.b_novox_split.isHidden()
+    tab.novox.setChecked(False)
+    monkeypatch.setattr(stems, "available", lambda: True)       # with it: asks to split just this song
+    tab.novox.setChecked(True)
+    sid = st.plan.tracks[0].song_id
+    assert asked == [[sid]] and not tab.b_novox_split.isHidden()
+    tab.b_novox_split.click()
+    assert asked[-1] == [sid]
+    st.undo()
+    assert not st.plan.tracks[0].no_vocals and not tab.novox.isChecked()
+    st.redo()
+    assert st.plan.tracks[0].no_vocals
+    st.generate(st.plan.settings)                               # New mix keeps the choice for that song
+    assert [t.no_vocals for t in st.plan.tracks if t.song_id == sid] == [True]
+    assert not any(t.no_vocals for t in st.plan.tracks if t.song_id != sid)
+    st.dirty = False
+    w.close()
+
+
+def test_play_reuses_the_preview_until_the_sound_changes(tmp):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ.setdefault("LMM_AUDIO_BACKEND", "null")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    from test_oct30 import _mix_window
+    w, _ = _mix_window(tmp)
+    st = w.state
+    st.preview_path = str(tmp / "mix.wav")
+    (tmp / "mix.wav").write_bytes(b"x")
+    rev = st.audio_rev
+    sid = st.plan.tracks[0].song_id
+    st.edit_info(sid, title="renamed")                           # not heard
+    st.select(1)
+    st.preview_path = None
+    assert st.preview_path == str(tmp / "mix.wav") and st.audio_rev == rev
+    st.edit(lambda p, lib: planmod.set_no_vocals(p, lib, 0, True))   # heard (once it's split): rendered afresh
+    assert st.preview_path is None and st.audio_rev != rev
+    st.undo()                                                    # back as it was: the earlier render is good again
+    assert st.preview_path == str(tmp / "mix.wav") and st.audio_rev == rev
+    st.dirty = False
+    w.close()

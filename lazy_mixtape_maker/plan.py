@@ -61,6 +61,7 @@ class TrackPlan:
     auto_bounds: bool = True
     effects: list[Effect] = field(default_factory=list)
     uid: str = field(default_factory=_uid)
+    no_vocals: bool = False      # play the song without its singer (needs it split into stems)
 
 
 @dataclass
@@ -109,7 +110,7 @@ class MixPlan:
         s = MixSettings(**{k: v for k, v in d.get("settings", {}).items() if k in MixSettings.__dataclass_fields__})
         tracks = []
         for t in d.get("tracks", []):
-            t = dict(t)
+            t = {k: v for k, v in t.items() if k in TrackPlan.__dataclass_fields__}   # (newer versions' extras)
             t["effects"] = [Effect(**e) for e in t.get("effects", [])]
             tracks.append(TrackPlan(**t))
         trans = [Transition(**t) for t in d.get("transitions", [])]
@@ -532,6 +533,12 @@ def move_track(plan, lib, src, dst):
 def remove_track(plan, lib, which):
     plan.tracks.pop(_find(plan, which))
     return recompute(plan, lib)
+
+
+def set_no_vocals(plan, lib, which, on: bool):
+    """Play a song without its vocals (or with them again). Takes effect once the song is split into stems."""
+    plan.tracks[_find(plan, which)].no_vocals = bool(on)
+    return plan
 
 
 def add_track(plan, lib, song_id, position=None):

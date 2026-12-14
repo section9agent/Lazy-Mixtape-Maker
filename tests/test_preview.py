@@ -119,8 +119,14 @@ def test_play_button_previews_just_a_transition(session, tmp_path, monkeypatch):
     w.toggle_play()
     assert w._pv["path"] == first
     w._player.pause()
-    w.state.preview_path = None
+    w.state.preview_path = None                 # "it may sound different"... but nothing heard changed: kept
+    assert w._pv_valid("transition")
+    w.state.edit(lambda p, lib: setattr(p.tracks[0], "gain_db", p.tracks[0].gain_db + 3.0), audio=False)
+    w.state.preview_path = None                 # now it does
     assert not w._pv_valid("transition")
+    w.state.undo()                              # back to how it sounded: the one already made is good again
+    w.state.preview_path = None
+    assert w._pv_valid("transition")
     # the whole mix still works the old way
     w.scope.setCurrentIndex(w.scope.findData("mix"))
     w._player.pause()

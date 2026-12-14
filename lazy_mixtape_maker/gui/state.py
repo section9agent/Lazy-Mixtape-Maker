@@ -37,7 +37,10 @@ class AppState(QObject):
         self.sel = -1
         self.sel_fx: str | None = None
         self._preview_path: str | None = None   # rendered preview of the current plan
-        self.audio_rev = 0                        # goes up whenever the mix would sound different
+        self._preview_key: str | None = None    # what the mix sounded like when it was rendered (audio_key)
+        self.audio_rev = 0                        # changes whenever the mix would sound different
+        self._revs: dict[str, int] = {}           # audio_key -> its rev (undo brings back the old rev, and its previews)
+        self._mix_files: dict[int, str] = {}      # rev -> whole-mix preview made with that sound
         self._undo: list[str] = []
         self._redo: list[str] = []
         self._gesture = False
@@ -49,9 +52,43 @@ class AppState(QObject):
 
     @preview_path.setter
     def preview_path(self, v: str | None) -> None:
+        """Setting None says "the mix may sound different now". It's checked: when nothing that's heard changed
+        (a rename, a marker, a video setting, an edit that was put back...) the previews made already are kept, so
+        pressing Play doesn't render them all over again."""
+        key = self.audio_key()
         if v is None:
-            self.audio_rev += 1          # (every short preview made before this is out of date too)
+            if key == self._preview_key:
+                return
+            # (every short preview made with another sound is out of date; ones made with this sound are good again)
+            self.audio_rev = self._revs.setdefault(key, max(self._revs.values(), default=self.audio_rev) + 1)
+            v = self._mix_files.get(self.audio_rev)
+            if v and not Path(v).exists():
+                v = None
+        else:
+            if key not in self._revs:                  # (a sound changed without saying so: a rev of its own)
+                self._revs[key] = max(self._revs.values(), default=self.audio_rev - 1) + 1
+            self.audio_rev = self._revs[key]
+            self._mix_files[self.audio_rev] = v
+        self._preview_key = key
         self._preview_path = v
+
+    def audio_key(self) -> str:
+        """A fingerprint of everything the mix's sound depends on: the plan, each song's analysis and file, and
+        which songs have stems. Two equal keys sound the same."""
+        import hashlib
+
+        from .. import stems
+        songs = {}
+        for sid in sorted({t.song_id for t in self.plan.tracks}):
+            an = self.lib.get(sid)
+            a = an.to_dict() if an is not None else None
+            if a:
+                for k in ("artist", "title"):
+                    a.pop(k, None)
+            st = stems.cached(sid)
+            songs[sid] = [a, str(self.paths.get(sid, "")), sorted(st) if st else None]
+        blob = json.dumps({"plan": self.plan.to_dict(), "songs": songs}, sort_keys=True, default=str)
+        return hashlib.sha1(blob.encode()).hexdigest()
 
     @property
     def plan(self) -> MixPlan:
@@ -258,9 +295,12 @@ class AppState(QObject):
     def generate(self, settings: MixSettings, ids: list[str] | None = None):
         """Rebuild the whole mix from the songs currently in it - or from `ids` (hand edits are discarded)."""
         ids = ids or [t.song_id for t in self.plan.tracks] or list(self.lib)
+        novox = {t.song_id for t in self.plan.tracks if t.no_vocals}   # a choice about the song: it stays
 
         def fn(plan, library):
             self.session.plan = planmod.plan_mix(library, ids, settings)
+            for t in self.session.plan.tracks:
+                t.no_vocals = t.song_id in novox
             self.video.assignments = {}
 
         self.edit(fn)
