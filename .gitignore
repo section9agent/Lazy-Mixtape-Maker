@@ -8,3 +8,5 @@ packaging/milkdrop/
 packaging/jaguar/*.so
 packaging/jaguar/*.dll
 packaging/jaguar/*.dylib
+packaging/stems-models/
+manual.tmp.html
