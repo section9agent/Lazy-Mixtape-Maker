@@ -60,6 +60,16 @@ def extension_zip(path: Path, shader: dict, extra: dict | None = None) -> Path:
     return path
 
 
+@pytest.fixture(scope="module", autouse=True)
+def need_gl():
+    """Adding a shader compiles it, which needs OpenGL (the Windows build machines have none)."""
+    from lazy_mixtape_maker.visuals import make_context
+    try:
+        make_context().release()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"no OpenGL available: {e}")
+
+
 @pytest.fixture()
 def lib(tmp_path, monkeypatch):
     monkeypatch.setenv("LMM_DATA_DIR", str(tmp_path / "data"))
