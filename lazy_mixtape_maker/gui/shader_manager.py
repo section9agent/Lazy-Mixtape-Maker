@@ -20,7 +20,7 @@ from .workers import FrameWorker
 
 ENERGY = (("calm", "Calm"), ("mid", "Medium"), ("high", "Intense"))
 KINDS = (("all", "All visuals"), ("shadertoy", "Shadertoy"), ("milkdrop", "MilkDrop"), ("jaguar", "Jaguar CD VLM"))
-ORIGINS = {"builtin": "Built in", "pasted": "Pasted code", "file": "Imported file", "shadertoy-json": "Shadertoy JSON",
+ORIGINS = {"builtin": "Built in", "pasted": "Pasted code", "file": "Imported file", "shadertoy-json": "Shadertoy JSON", "shadertoy-zip": "Shadertoy ZIP",
            "shadertoy-api": "Shadertoy link", "remix": "Remix"}
 
 
@@ -137,9 +137,13 @@ class ShaderManager(QWidget):
         row2 = QHBoxLayout()
         self.b_backup = QPushButton("Back up all…")
         self.b_backup.setToolTip("Save every visual you added (with their textures and clips) into one file.")
+        self.b_files = QPushButton("Import ZIP / files…")
+        self.b_files.setToolTip("Add shaders from files: the ZIPs you download from Shadertoy (with the Shadertoy browser "
+                                "extension's Export ZIP), Shadertoy .json files, .milk presets or .glsl code. You can "
+                                "pick many at once, or drop them on this window.")
         self.b_restore = QPushButton("Import backup…")
         self.b_restore.setToolTip("Add back the visuals from a backup file.")
-        row2.addWidget(self.b_backup); row2.addWidget(self.b_restore)
+        row2.addWidget(self.b_files); row2.addWidget(self.b_backup); row2.addWidget(self.b_restore)
         left.addLayout(row2)
         lay.addLayout(left, 3)
 
@@ -202,6 +206,8 @@ class ShaderManager(QWidget):
         self.b_folder.clicked.connect(self.open_folder)
         self.b_backup.clicked.connect(self.backup)
         self.b_restore.clicked.connect(self.restore)
+        self.b_files.clicked.connect(self.import_files)
+        self.setAcceptDrops(True)
         self.b_play.clicked.connect(self._toggle)
         self.b_restart.clicked.connect(self._restart)
         self.b_use.clicked.connect(lambda: self.current() and self.use_clicked.emit(self.current().id))
@@ -420,6 +426,54 @@ class ShaderManager(QWidget):
             QMessageBox.warning(self, "Lazy Mixtape Maker", f"Couldn't write the backup:\n{e}")
             return
         QMessageBox.information(self, "Lazy Mixtape Maker", f"Backed up {n} visual{'s' if n != 1 else ''}.")
+
+    IMPORTABLE = (".zip", ".json", ".milk", ".glsl", ".frag", ".fs")
+
+    def import_files(self, paths=None):
+        """Add the shaders in ZIPs downloaded from Shadertoy, Shadertoy JSON, .milk presets or shader code."""
+        if not paths:
+            d = str(QSettings().value("last_shader_import_dir", ""))
+            paths, _ = QFileDialog.getOpenFileNames(
+                self, "Import shaders", d, "Shaders (*.zip *.json *.milk *.glsl *.frag *.fs);;Shadertoy ZIP (*.zip);;"
+                                           "Shadertoy JSON (*.json);;MilkDrop presets (*.milk);;All files (*)")
+            if not paths:
+                return
+            QSettings().setValue("last_shader_import_dir", str(Path(paths[0]).parent))
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            added, problems = self.shaders.import_files(paths)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if added:
+            want = self.kind.currentData()
+            if want != "all" and any(sh.kind != want for sh in added):
+                self.kind.setCurrentIndex(self.kind.findData("all"))
+            self.rebuild(added[-1].id)
+            self.changed.emit()
+        notes = []
+        for sh in added:
+            if sh.warnings:
+                notes.append(f"\"{sh.name}\": " + " ".join(sh.warnings))
+            if sh.missing_media():
+                notes.append(f"\"{sh.name}\" is missing files it uses: " + self.shaders.media_instructions(sh.id))
+        head = (f"Added {len(added)} visual{'s' if len(added) != 1 else ''}"
+                + (": " + ", ".join(f"\"{s.name}\"" for s in added[:8]) + (" …" if len(added) > 8 else "") if added else "")
+                + ".") if added else "Nothing was added."
+        body = "\n\n".join(notes + ([("Couldn't use:\n" if added else "") + "\n".join(problems)] if problems else []))
+        box = QMessageBox.information if added else QMessageBox.warning
+        box(self, "Lazy Mixtape Maker", head + ("\n\n" + body if body else ""))
+
+    def dragEnterEvent(self, e):
+        urls = e.mimeData().urls() if e.mimeData().hasUrls() else []
+        if any(u.isLocalFile() and u.toLocalFile().lower().endswith(self.IMPORTABLE) for u in urls):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        paths = [u.toLocalFile() for u in e.mimeData().urls()
+                 if u.isLocalFile() and u.toLocalFile().lower().endswith(self.IMPORTABLE)]
+        if paths:
+            e.acceptProposedAction()
+            QTimer.singleShot(0, lambda: self.import_files(paths))
 
     def restore(self):
         d = str(QSettings().value("last_export_dir", ""))

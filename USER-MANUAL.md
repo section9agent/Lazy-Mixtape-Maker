@@ -323,6 +323,7 @@ Open the **Shader library** tab (bottom of the main window, or inside the Visual
 - **Name**: rename your own visuals (built-ins can't be renamed).
 - **Suits**: calm, medium or intense. "Let the app choose" uses this.
 - **View/Edit Code**: see and change a saved shader: the code of every pass and what feeds each iChannel. **Save changes** checks that it compiles; if it doesn't, your old version is kept. Built-in visuals are view-only.
+- **Import ZIP / files…** adds shaders from files, many at once (see *Importing shader files* below). You can also drop the files on the Shader library.
 - **Back up all…** saves every visual you added (with their textures and clips) into one `.lmmshaders` file. **Import backup…** adds them back (ones you already have are skipped).
 - **Export…**: save a visual as a file to back it up or share it.
 - **Remove**: delete one of your own visuals. Built-ins can't be removed.
@@ -351,6 +352,17 @@ Shadertoy has no download button, so there are three ways in:
 4. Click **Add visual**.
 
 **From a link.** Paste the shader's web address (like `https://www.shadertoy.com/view/XXXXXX`). It's downloaded complete, with all of its passes. **No account or API key is needed.** An API key box is there only as a fallback. This needs internet just for the download. If a shader's author has blocked outside access, use the paste or multi-pass tabs instead.
+
+### Importing shader files: **Import ZIP / files…**
+
+Quicker than pasting, and good for many shaders at once. Click **Import ZIP / files…** in the Shader library (or drag the files onto it) and pick any number of:
+
+- **ZIPs downloaded from Shadertoy.** Shadertoy itself has no download button, but the free **Shadertoy browser extension** (for Chrome and Firefox, by patuwwy) adds an **Export ZIP** button under every shader. Its ZIP holds the shader (as JSON, with all its passes) and a readme. Import it as it is: no need to unzip.
+- **Any ZIP of shaders**: one that holds several Shadertoy `.json` files, `.milk` presets or `.glsl` code all comes in, in one go. **Textures and video clips inside the ZIP** are kept with the shader that uses them. Anything else (readmes, notes, Mac `__MACOSX` folders) is skipped.
+- **Shadertoy JSON** (`.json`): one shader, or a whole profile (the extension can download all of a user's shaders as one file).
+- **MilkDrop presets** (`.milk`) and **shader code** (`.glsl`, `.frag`).
+
+Each shader is named as it is on Shadertoy, with its author and a link back to its page. A shader you already have isn't added twice. Textures it needs that weren't in the ZIP are downloaded as described below. Anything that can't be used (a broken file, a shader with no Image pass) is listed afterwards, and the rest still comes in.
 
 **Shaders that need files.** When a Shadertoy shader uses textures or video clips, the app tries to download them straight away and saves them **with the shader**: such a shader gets its own folder, `shaders/<shader name>/`, holding its `.json` and its files (shaders that need nothing stay as single files in `shaders`). If a file can't be downloaded (no internet, or Shadertoy refused), the app tells you which files are missing, the link to get each one, and the folder to put it in. The same steps are saved in that folder as `HOW-TO-ADD-MISSING-FILES.txt`. Save the file there under the exact name shown, then click **Download missing files** (or just reopen the shader). **Open its folder** opens it for you.
 

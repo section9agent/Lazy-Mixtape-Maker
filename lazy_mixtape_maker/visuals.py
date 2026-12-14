@@ -326,6 +326,23 @@ def shader_id_from_url(text: str) -> str | None:
 _BUFFER_FILES = {"buffer00": "A", "buffer01": "B", "buffer02": "C", "buffer03": "D"}
 
 
+def shadertoy_entries(text: str) -> list[dict]:
+    """The shaders in a piece of Shadertoy JSON: one shader (the site's API answer, or the editor / browser
+    extension's export), or a list of them (a whole profile exported as one file)."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    items = data if isinstance(data, list) else data.get("Shaders", [data]) if isinstance(data, dict) else []
+    out = []
+    for d in items:
+        if isinstance(d, dict) and "Shader" in d:
+            d = d["Shader"]
+        if isinstance(d, dict) and isinstance(d.get("renderpass"), list):
+            out.append(d)
+    return out
+
+
 def parse_shadertoy_json(text: str):
     """Return (name, author, code, warnings, passes) from Shadertoy JSON (API or editor export).
     `passes` is [] for plain single-pass shaders."""
@@ -632,11 +649,126 @@ class ShaderLibrary:
 
     def add_from_file(self, path) -> Shader:
         p = Path(path)
+        if p.suffix.lower() == ".zip" or (p.suffix.lower() == ".json" and len(shadertoy_entries(
+                p.read_text(encoding="utf-8", errors="replace"))) > 1):
+            added, problems = self.import_files([p])
+            if not added:
+                raise ShaderError("\n".join(problems) or "There was no visual in that file.")
+            return added[0]
         text = p.read_text(encoding="utf-8", errors="replace")
         if p.suffix.lower() == ".milk" or milkdrop.looks_like_preset(text):
             return self.add_milk(p)
         sh = self.add_from_text(text, name=p.stem)
         return sh
+
+    def import_files(self, paths) -> tuple[list[Shader], list[str]]:
+        """Add every visual in these files: ZIPs downloaded from Shadertoy (the Shadertoy browser extension's
+        "Export ZIP": the shader's JSON and a readme), Shadertoy JSON (one shader, or a whole profile exported as
+        one file), .milk presets, and shader code (.glsl / .frag / .txt). A ZIP can hold any number of these, with
+        the textures and clips they use: those are kept with the shader. Returns (added, problems)."""
+        added: list[Shader] = []
+        problems: list[str] = []
+        for path in paths:
+            p = Path(path)
+            try:
+                if p.suffix.lower() == ".zip":
+                    got, probs = self._import_zip(p)
+                    added += got
+                    problems += probs
+                    if not got and not probs:
+                        problems.append(f"{p.name}: there's no shader in it (no Shadertoy .json, .milk or .glsl file).")
+                else:
+                    got, probs = self._import_one(p.name, p.read_bytes(), {})
+                    added += got
+                    problems += probs
+            except (OSError, ValueError, ShaderError) as e:
+                problems.append(f"{p.name}: {e}")
+        seen, out = set(), []
+        for sh in added:                       # (the same shader twice is kept once)
+            if sh.id not in seen:
+                seen.add(sh.id)
+                out.append(sh)
+        return out, problems
+
+    _ZIP_LIMIT = 512 << 20                     # don't unpack more than this from one ZIP
+
+    def _import_zip(self, p: Path):
+        import zipfile
+        try:
+            z = zipfile.ZipFile(p)
+        except zipfile.BadZipFile:
+            raise ValueError("that isn't a ZIP file the app can open") from None
+        media_ext = (".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".tga", ".dds",
+                     ".mp4", ".webm", ".ogv", ".mov", ".mkv", ".avi")
+        code_ext = (".json", ".milk", ".glsl", ".frag", ".fs", ".txt")
+        with z:
+            infos = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename
+                     and not Path(i.filename).name.startswith(".")]
+            if sum(i.file_size for i in infos) > self._ZIP_LIMIT:
+                raise ValueError("it's too big to be a shader download (over 512 MB unpacked)")
+            media = {Path(i.filename).name: z.read(i) for i in infos if i.filename.lower().endswith(media_ext)}
+            shaders = [i for i in infos if i.filename.lower().endswith(code_ext)
+                       and Path(i.filename).name.lower() not in ("readme.txt", "license.txt", "licence.txt")]
+            added, problems = [], []
+            for i in shaders:
+                name = Path(i.filename).name
+                try:
+                    got, probs = self._import_one(name, z.read(i), media, zip_name=p.stem)
+                except (ValueError, ShaderError) as e:
+                    if name.lower().endswith(".txt"):
+                        continue                    # (a .txt that isn't shader code is just a note)
+                    got, probs = [], [f"{p.name} › {name}: {e}"]
+                added += got
+                problems += [f"{p.name} › {x}" for x in probs]
+            return added, problems
+
+    def _import_one(self, name: str, data: bytes, media: dict[str, bytes], zip_name: str = ""):
+        """The visuals in one file's contents. media: files that came with it, by name."""
+        low = name.lower()
+        text = data.decode("utf-8", errors="replace")
+        stem = Path(name).stem
+        if low.endswith(".milk") or milkdrop.looks_like_preset(text):
+            sh = self.add_milk(text if text.endswith("\n") else text + "\n", name=stem)
+            want = milkdrop.referenced_textures(text)
+            self._attach_files(sh, {n: b for n, b in media.items()
+                                    if n.lower().endswith(milkdrop.TEX_EXT) and Path(n).stem.lower() in want})
+            return [sh], []
+        t = text.strip().lstrip("\ufeff")
+        if not t or t[0] not in "{[":
+            if not low.endswith((".glsl", ".frag", ".fs", ".txt")):
+                raise ValueError("not a shader")
+            if "mainImage" not in t:
+                raise ValueError("there's no mainImage() in it, so it isn't Shadertoy code")
+            return [self.add(zip_name if zip_name and stem.lower() in ("image", "shader", "main") else stem, t,
+                             origin="file")], []
+        entries = shadertoy_entries(t)
+        if not entries:
+            raise ValueError("that JSON isn't a Shadertoy shader")
+        added, problems = [], []
+        for e in entries:
+            sid = str((e.get("info") or {}).get("id", ""))
+            title = (e.get("info") or {}).get("name") or ""
+            try:
+                n, author, code, warns, passes = parse_shadertoy_json(json.dumps(e))
+                url = f"https://www.shadertoy.com/view/{sid}" if re.fullmatch(r"[A-Za-z0-9]{6}", sid) else ""
+                sh = self.add(n if n != "Imported shader" else (zip_name or stem), code, author=author,
+                              origin="shadertoy-zip" if zip_name else "shadertoy-json", url=url, warnings=warns,
+                              passes=passes)
+                if url and not sh.url:
+                    sh.url = url
+                    self._save(sh)
+            except (ValueError, ShaderError) as ex:
+                problems.append(f"\"{title}\" ({name}): {ex}" if title else f"{name}: {ex}")
+                continue
+            need = {Path(m[3]).name for m in sh.media_inputs()}
+            self._attach_files(sh, {k: v for k, v in media.items() if k in need})
+            if sh.missing_media():
+                try:
+                    self.fetch_missing_media(sh.id)
+                except Exception:  # noqa: BLE001
+                    pass
+            added.append(sh)
+        return added, problems
 
     def add_milk(self, path_or_text, name: str = "", energy: str | None = None) -> Shader:
         """A MilkDrop preset, from a .milk file (the pictures it uses that sit beside it come too) or its text."""
