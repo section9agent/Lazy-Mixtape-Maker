@@ -133,3 +133,32 @@ def test_a_video_without_sound_says_so(data, monkeypatch):
     with pytest.raises(stems.StemsError) as e:
         stems.split(silent, runner=fake_runner([]))
     assert "silent.mp4" in str(e.value)
+
+
+def test_stems_folders_are_named_after_the_songs(data, monkeypatch):
+    """"{title} - {key} - {tempo}", with the stems inside; folders named by song id (older versions) are renamed
+    once the songs are known, and two songs that would get the same name don't collide."""
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr(stems, "engine_python", lambda: sys.executable)
+    monkeypatch.setattr(stems, "_labels", {})                           # (nothing learnt by other tests)
+    calls = []
+    old = stems.split(data / "song.wav", runner=fake_runner(calls))      # before its details are known
+    sid = stems.file_id(data / "song.wav")
+    assert old["bass"].parent.name == "song"                            # (the file's name, for now)
+    root = stems.cache_root()
+    legacy = root / sid                                                  # as versions before 6.6 named it
+    old["bass"].parent.rename(legacy)
+    stems._forget_index()
+    assert stems.cached(sid)["bass"].parent == legacy
+    an = NS(title="Neon Arcade: Hearts?", artist="Chrome Lagoon", key_name="A minor", bpm=123.6)
+    assert stems.describe({sid: an}) == 1
+    d = stems.cached(sid)["bass"].parent
+    assert d.name == "Chrome Lagoon - Neon Arcade Hearts - A minor - 124 BPM" and not legacy.exists()
+    assert json.loads((d / "stems.json").read_text())["song_id"] == sid
+    synth.make_song(data / "other.wav", 124, 3, True, structure=TINY)
+    sid2 = stems.file_id(data / "other.wav")
+    stems.describe({sid: an, sid2: an})                                  # same title, key and tempo
+    got = stems.split(data / "other.wav", runner=fake_runner(calls))
+    assert got["bass"].parent.name == "Chrome Lagoon - Neon Arcade Hearts - A minor - 124 BPM (2)"
+    assert stems.cached(sid)["bass"].parent == d                        # each still finds its own
+    assert stems.lag(sid2, data / "other.wav") is not None

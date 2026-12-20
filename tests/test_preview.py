@@ -99,40 +99,47 @@ def test_play_button_previews_just_a_transition(session, tmp_path, monkeypatch):
     at = (slots[3].start + slots[3].overlap_in / 2) / SR
     w.scope.setCurrentIndex(w.scope.findData("transition"))
     w._seek(at)
-    w.toggle_play()
-    assert wait_for(lambda: w._pv is not None)
+    t = time.monotonic()
+    w.toggle_play()                                        # plays as it renders: no wait for the whole preview
     pv = w._pv
     assert pv["scope"] == "transition" and pv["t0"] < at < pv["t1"] and pv["t1"] - pv["t0"] < 60
-    assert w.state.preview_path is None                    # (a short preview isn't the whole mix)
-    import soundfile as sf
-    assert abs(sf.info(pv["path"]).duration - (pv["t1"] - pv["t0"])) < 0.2
-    # the playhead follows along on the mix's own timeline
-    if w._player.loaded:
-        w._player.seek(5.0)
-        w._on_tick() if w._playing() else None
-        w._seek(pv["t0"] + 5.0)
-        assert w.timeline.playhead == pytest.approx(pv["t0"] + 5.0)
-    # pressing Play again inside it reuses it; changing the mix makes it out of date
     assert w._player.loaded, w._player.error
-    first = pv["path"]
-    w._player.pause()
-    w.toggle_play()
-    assert w._pv["path"] == first
+    src = w._player._src
+    assert wait_for(lambda: src.ready and src._have, 30)
+    assert time.monotonic() - t < 15
+    assert w.state.preview_path is None                    # (nothing is written to a file)
+    # the playhead follows along on the mix's own timeline
+    w._player.seek(5.0)
+    assert src.position() == pytest.approx(pv["t0"] + 5.0, abs=0.01)
+    w._seek(pv["t0"] + 6.0)
+    assert w.timeline.playhead == pytest.approx(pv["t0"] + 6.0)
+    assert src.position() == pytest.approx(pv["t0"] + 6.0, abs=0.01)
+    # pressing Play again (pause / play, back to back) keeps going with what's there
+    for _ in range(4):
+        w.toggle_play()
+        w.toggle_play()
+    assert w._player._src is src and w._pv is pv
     w._player.pause()
     w.state.preview_path = None                 # "it may sound different"... but nothing heard changed: kept
     assert w._pv_valid("transition")
     w.state.edit(lambda p, lib: setattr(p.tracks[0], "gain_db", p.tracks[0].gain_db + 3.0), audio=False)
     w.state.preview_path = None                 # now it does
     assert not w._pv_valid("transition")
-    w.state.undo()                              # back to how it sounded: the one already made is good again
+    w.toggle_play()                             # a new one, straight away (only what the edit touched renders)
+    assert w._player._src is not src and w._pv_valid("transition")
+    w._player.pause()
+    w.state.undo()
     w.state.preview_path = None
-    assert w._pv_valid("transition")
-    # the whole mix still works the old way
+    # the whole mix: from the playhead, to the end
     w.scope.setCurrentIndex(w.scope.findData("mix"))
     w._player.pause()
+    w._seek(30.0)
     w.toggle_play()
-    assert wait_for(lambda: w._pv is not None and w._pv["scope"] == "mix")
-    assert w.state.preview_path and w._pv["t0"] == 0.0
+    assert w._pv["scope"] == "mix" and w._pv["t0"] == 0.0 and w._player._src.position() == pytest.approx(30.0)
+    w._seek(2.0)                                 # anywhere in the mix
+    assert w._player._src.position() == pytest.approx(2.0, abs=0.01)
+    w.stop()
+    assert w.timeline.playhead == 0.0
     w._player.pause()
     w.state.dirty = False
     w.close()

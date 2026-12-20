@@ -32,6 +32,12 @@ def env(tmp_path, monkeypatch):
     return tmp_path
 
 
+def _has(root, sid):
+    """A finished split of song `sid` is in stems folder `root` (in a folder named after the song)."""
+    stems._forget_index()
+    return sid in stems._scan(root) if root.is_dir() else False
+
+
 def _split(path, sid=None):
     return stems.split(path, sid, runner=fake_runner([]))
 
@@ -67,20 +73,20 @@ def test_save_as_from_a_saved_project_copies(env):
     _split(song)
     sid = stems.file_id(song)
     second = project.move_to(env / "Music" / "Second")
-    assert (first / "stems" / sid / "stems.json").exists()        # the saved project keeps its own
-    assert (second / "stems" / sid / "stems.json").exists()
+    assert _has(first / "stems", sid)        # the saved project keeps its own
+    assert _has(second / "stems", sid)
 
 
 def test_old_shared_stems_are_still_used_and_copied_into_projects(env):
     song = env / "songs" / "A - two.wav"
     _split(song)                                                   # (no project: the old shared folder)
     sid = stems.file_id(song)
-    assert (project.legacy_stems() / sid / "stems.json").exists()
+    assert _has(project.legacy_stems(), sid)
     project.new_working()
     assert stems.cached(sid)                                       # found where earlier versions put it
     dest = project.move_to(env / "Music" / "Kept", song_ids=[sid])
-    assert (dest / "stems" / sid / "stems.json").exists()
-    assert (project.legacy_stems() / sid / "stems.json").exists()  # (left for any other old sessions using it)
+    assert _has(dest / "stems", sid)
+    assert _has(project.legacy_stems(), sid)  # (left for any other old sessions using it)
 
 
 def test_a_split_finishing_after_a_save_lands_in_the_new_project(env):
@@ -93,7 +99,7 @@ def test_a_split_finishing_after_a_save_lands_in_the_new_project(env):
         dest["p"] = project.move_to(env / "Music" / "Saved meanwhile")    # the user saves while it runs
         return fake_runner([])(cmd, progress, cancel)
     stems.split(song, sid, runner=slow_runner)
-    assert (dest["p"] / "stems" / sid / "stems.json").exists()
+    assert _has(dest["p"] / "stems", sid)
 
 
 def test_left_behind_working_folders_are_cleaned_up(env):
@@ -144,7 +150,7 @@ def test_saving_in_the_app_makes_the_project_folder(win, env, monkeypatch):
     assert w.state.file == folder / "Sunday.lmm" and w.state.file.exists()
     assert not work.exists()
     for sid in s.paths:
-        assert (folder / "stems" / sid / "stems.json").exists()
+        assert _has(folder / "stems", sid)
     doc = json.loads((folder / "Sunday.lmm").read_text())
     assert all(not Path(x["relpath"]).is_absolute() for x in doc["songs"])
     # opening it again finds the stems beside it

@@ -44,6 +44,13 @@ class AppState(QObject):
         self._undo: list[str] = []
         self._redo: list[str] = []
         self._gesture = False
+        self.gen = 0                              # goes up on every change: for caches of things worked out from it
+        self._song_keys: dict = {}                # song id -> (what its analysis was, its fingerprint)
+        self.changed.connect(self._bump)
+        self.library_changed.connect(self._bump)
+
+    def _bump(self):
+        self.gen += 1
 
     # ---------------------------------------------------------------- shortcuts
     @property
@@ -81,12 +88,19 @@ class AppState(QObject):
         songs = {}
         for sid in sorted({t.song_id for t in self.plan.tracks}):
             an = self.lib.get(sid)
-            a = an.to_dict() if an is not None else None
-            if a:
-                for k in ("artist", "title"):
-                    a.pop(k, None)
+            # (a song's analysis is long - every beat - so its fingerprint is kept while the analysis stays put)
+            token = None if an is None else (id(an), an.beat_period, an.grid_origin, an.bpm, an.audio_start,
+                                              an.audio_end, len(an.sections), repr(an.beatmap)[:200])
+            got = self._song_keys.get(sid)
+            if got is None or got[0] != token:
+                a = an.to_dict() if an is not None else None
+                if a:
+                    for k in ("artist", "title"):
+                        a.pop(k, None)
+                got = (token, hashlib.sha1(json.dumps(a, sort_keys=True, default=str).encode()).hexdigest())
+                self._song_keys[sid] = got
             st = stems.cached(sid)
-            songs[sid] = [a, str(self.paths.get(sid, "")), sorted(st) if st else None]
+            songs[sid] = [got[1], str(self.paths.get(sid, "")), sorted(st) if st else None]
         blob = json.dumps({"plan": self.plan.to_dict(), "songs": songs}, sort_keys=True, default=str)
         return hashlib.sha1(blob.encode()).hexdigest()
 
@@ -113,8 +127,15 @@ class AppState(QObject):
             self.sel, self.sel_fx = index, fx
             self.selection.emit()
 
+    def slots(self):
+        """The mix's timeline (every song's place), worked out once per change."""
+        got = getattr(self, "_slots", None)
+        if got is None or got[0] != self.gen or got[1] is not self.plan:
+            got = self._slots = (self.gen, self.plan, planmod.timeline(self.plan) if self.plan.tracks else [])
+        return got[2]
+
     def slot_seconds(self, i: int) -> float:
-        slots = planmod.timeline(self.plan)
+        slots = self.slots()
         return slots[i].length / 44100.0 if 0 <= i < len(slots) else 0.0
 
     def selected_track(self):

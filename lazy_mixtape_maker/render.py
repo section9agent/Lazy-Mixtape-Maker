@@ -136,6 +136,17 @@ def transition_curves(kind: str, L: int):
         in_high = np.sin(np.clip(u / 0.5, 0, 1) * math.pi / 2)
         out_high = np.cos(np.clip((u - 0.5) / 0.5, 0, 1) * math.pi / 2)
         return out_low, out_high, in_low, in_high
+    if kind == "echo_out":                # the old song's dry sound goes early; its echoes carry on (added later)
+        out, inn = _down(u, 0.3, 0.5), _up(u, 0.25, 0.75)
+        return out, out, inn, inn
+    if kind == "drop_swap":               # the new song builds underneath, quiet, then takes over on the middle beat
+        out = _down(u, 0.495, 0.505)
+        inn = 0.3 * _up(u, 0.0, 0.48) + 0.7 * _up(u, 0.495, 0.505)
+        return out, out, inn, inn
+    if kind == "power_down":              # the old song powers down (tape stop, added later), the new one starts
+        out = np.ones_like(u)
+        inn = _up(u, 0.7, 0.78)
+        return out, out, inn, inn
     out = np.cos(u * math.pi / 2)
     inn = np.sin(u * math.pi / 2)
     return out, out, inn, inn
@@ -143,8 +154,9 @@ def transition_curves(kind: str, L: int):
 
 # Transitions that work on a song's stems (drums, bass, vocals, other) instead of on bass / treble bands.
 STEM_KINDS = ("stem_bass", "stem_blend", "stem_drums_first", "stem_drums_last", "stem_instrumental", "stem_breakdown",
-              "stem_acapella_out", "stem_mashup", "stem_vocal_in")
-STEM_NAMES = ("drums", "bass", "vocals", "other")
+              "stem_acapella_out", "stem_mashup", "stem_vocal_in", "stem_melody_swap", "stem_guitar_swap",
+              "stem_layers", "stem_call_response", "stem_double_drop", "stem_strip_build", "stem_beat_swap")
+STEM_NAMES = ("drums", "bass", "vocals", "other", "guitar", "piano")     # (guitar and piano: songs split into 6)
 
 
 def _down(u, a, b):
@@ -154,6 +166,15 @@ def _down(u, a, b):
 
 def _up(u, a, b):
     return np.sin(np.clip((u - a) / max(b - a, 1e-9), 0, 1) * math.pi / 2)
+
+
+def _steps(u, edges, w):
+    """0, then 1, then 0 ... switching at each edge (a short equal-power fade of width w)."""
+    out = np.zeros_like(u)
+    for i, e in enumerate(edges):
+        up = _up(u, e - w / 2, e + w / 2)
+        out = out + (up if i % 2 == 0 else -up)
+    return np.clip(out, 0.0, 1.0)
 
 
 def stem_curves(kind: str, L: int):
@@ -177,6 +198,42 @@ def stem_curves(kind: str, L: int):
     elif kind == "stem_breakdown":        # the old song drops its beat and bass, builds, and the new one drops in
         out = {"drums": _down(u, 0.0, 0.1), "bass": _down(u, 0.0, 0.1), "other": _down(u, 0.73, 0.77), "vocals": _down(u, 0.73, 0.77)}
         inn = {"drums": _up(u, 0.74, 0.76), "bass": _up(u, 0.74, 0.76), "other": _up(u, 0.74, 0.76), "vocals": _up(u, 0.74, 0.76)}
+    elif kind == "stem_melody_swap":      # the melodies swap first (synths, keys, guitars: the "other" stem) over the
+        out = {"other": _down(u, 0.05, 0.45), "drums": _down(u, 0.55, 0.9), "bass": _down(u, 0.56, 0.64),  # old beat,
+               "vocals": _down(u, 0.4, 0.6)}                                                  # then beat, bass, singer
+        inn = {"other": _up(u, 0.0, 0.4), "drums": _up(u, 0.5, 0.75), "bass": _up(u, 0.56, 0.64),
+               "vocals": _up(u, 0.6, 0.8)}
+    elif kind == "stem_guitar_swap":      # the guitars swap first, the rest of the songs blend as a DJ would
+        out = {"guitar": _down(u, 0.05, 0.45), "drums": _down(u, 0.5, 1.0), "other": _down(u, 0.5, 1.0),
+               "bass": _down(u, 0.46, 0.54), "vocals": _down(u, 0.5, 1.0)}
+        inn = {"guitar": _up(u, 0.0, 0.4), "drums": _up(u, 0.0, 0.5), "other": _up(u, 0.0, 0.5),
+               "bass": _up(u, 0.46, 0.54), "vocals": _up(u, 0.0, 0.5)}
+    elif kind == "stem_layers":           # one layer at a time: drums, then bass, then the music, then the singer
+        out = {"drums": _down(u, 0.0, 0.2), "bass": _down(u, 0.25, 0.32), "other": _down(u, 0.5, 0.7),
+               "vocals": _down(u, 0.75, 0.95)}
+        inn = {"drums": _up(u, 0.0, 0.2), "bass": _up(u, 0.25, 0.32), "other": _up(u, 0.5, 0.7),
+               "vocals": _up(u, 0.75, 0.95)}
+    elif kind == "stem_call_response":    # the two singers trade lines, back and forth, over a gentle blend
+        sw = _steps(u, (0.2, 0.4, 0.6, 0.8), 0.02)        # 0 = the old song's turn, 1 = the new one's
+        out = {"drums": _down(u, 0.3, 0.9), "other": _down(u, 0.2, 1.0), "bass": _down(u, 0.46, 0.54),
+               "vocals": np.minimum(1.0 - sw, _down(u, 0.78, 0.82))}
+        inn = {"drums": _up(u, 0.1, 0.7), "other": _up(u, 0.0, 0.8), "bass": _up(u, 0.46, 0.54),
+               "vocals": np.maximum(sw, _up(u, 0.78, 0.82))}
+    elif kind == "stem_double_drop":      # both songs' beats at once in the middle (double drums), the basses swap
+        out = {"drums": _down(u, 0.8, 1.0), "other": _down(u, 0.0, 0.5), "bass": _down(u, 0.46, 0.54),
+               "vocals": _down(u, 0.0, 0.4)}
+        inn = {"drums": _up(u, 0.0, 0.2), "other": _up(u, 0.5, 1.0), "bass": _up(u, 0.46, 0.54),
+               "vocals": _up(u, 0.6, 0.9)}
+    elif kind == "stem_strip_build":      # the old song strips down from the top, the new one builds up from the bottom
+        out = {"vocals": _down(u, 0.0, 0.15), "other": _down(u, 0.15, 0.35), "drums": _down(u, 0.35, 0.55),
+               "bass": _down(u, 0.55, 0.62)}
+        inn = {"bass": _up(u, 0.55, 0.62), "drums": _up(u, 0.6, 0.75), "other": _up(u, 0.7, 0.85),
+               "vocals": _up(u, 0.85, 1.0)}
+    elif kind == "stem_beat_swap":        # the drums swap in an instant on the middle beat, everything else glides
+        out = {"drums": _down(u, 0.49, 0.5), "other": _down(u, 0.0, 1.0), "bass": _down(u, 0.48, 0.52),
+               "vocals": _down(u, 0.2, 0.8)}
+        inn = {"drums": _up(u, 0.5, 0.51), "other": _up(u, 0.0, 1.0), "bass": _up(u, 0.48, 0.52),
+               "vocals": _up(u, 0.2, 0.8)}
     elif kind == "stem_acapella_out":     # the old song's music falls away under its singer, then the new song comes in
         out = {"drums": _down(u, 0.0, 0.15), "bass": _down(u, 0.0, 0.1), "other": _down(u, 0.0, 0.2), "vocals": _down(u, 0.6, 0.8)}
         inn = {"drums": _up(u, 0.5, 0.55), "bass": _up(u, 0.5, 0.55), "other": _up(u, 0.4, 0.55), "vocals": _up(u, 0.75, 0.9)}
@@ -187,12 +244,16 @@ def stem_curves(kind: str, L: int):
             out["vocals"], inn["vocals"] = _down(u, 0.42, 0.58), _up(u, 0.42, 0.58)
         else:
             out["vocals"], inn["vocals"] = out["other"], inn["other"]
+    for s in ("guitar", "piano"):         # (songs split into 6: these go with the rest of the music)
+        out.setdefault(s, out["other"])
+        inn.setdefault(s, inn["other"])
     return out, inn
 
 
 def stems_needed(kind: str) -> tuple[str, ...]:
     """The stems a transition handles differently from the rest of the song (only these are loaded)."""
-    return {"stem_bass": ("bass",), "stem_blend": ("bass", "vocals")}.get(kind, ("bass", "drums", "vocals"))
+    return {"stem_bass": ("bass",), "stem_blend": ("bass", "vocals"),
+            "stem_guitar_swap": ("guitar", "bass")}.get(kind, ("bass", "drums", "vocals"))
 
 
 def _linkwitz_riley(x: np.ndarray, sr: int):
@@ -202,11 +263,25 @@ def _linkwitz_riley(x: np.ndarray, sr: int):
     return signal.sosfilt(lp, x, axis=-1), signal.sosfilt(hp, x, axis=-1)
 
 
+def _split(x: np.ndarray, sr: int, active: tuple[int, int] | None):
+    """_linkwitz_riley, only over the samples that aren't silent padding (a short preview of a long song): the
+    audio is exactly zero before active[0], so starting the filter there gives the very same result."""
+    if active is None:
+        return _linkwitz_riley(x, sr)
+    a, b = active
+    low, high = np.zeros_like(x), np.zeros_like(x)
+    if b > a:
+        low[:, a:b], high[:, a:b] = _linkwitz_riley(x[:, a:b], sr)
+    return low, high
+
+
 def _shape_track(x: np.ndarray, slot: Slot, sr: int, t_in: str | None = None, t_out: str | None = None,
-                 stems: dict | None = None, no_vocals: bool = False) -> np.ndarray:
+                 stems: dict | None = None, no_vocals: bool = False,
+                 active: tuple[int, int] | None = None) -> np.ndarray:
     """Apply the fades of the transitions on both sides of a song. t_in / t_out are the transition types to
     use (after any fall-back); `stems` holds the song's stems, already stretched in step with `x`.
-    no_vocals: take the vocals stem out for the whole song (it must be in `stems`)."""
+    no_vocals: take the vocals stem out for the whole song (it must be in `stems`).
+    active: the part of x that has sound (when only a part was rendered); the rest is skipped."""
     n = x.shape[1]
     L_in, L_out = slot.overlap_in, slot.overlap_out
     if L_in <= 0:
@@ -241,7 +316,7 @@ def _shape_track(x: np.ndarray, slot: Slot, sr: int, t_in: str | None = None, t_
     edge[n - f_out:] *= np.linspace(1, 0, f_out)
     swap = "eq_swap" in (t_in, t_out)
     if swap:
-        low, high = _linkwitz_riley(x, sr)
+        low, high = _split(x, sr, active)
         y = low * lo + high * hi
     else:
         y = x * lo
@@ -259,19 +334,44 @@ def _shape_track(x: np.ndarray, slot: Slot, sr: int, t_in: str | None = None, t_
             if s == "other" or not np.any(d):
                 continue
             if swap:
-                sl, sh = _linkwitz_riley(audio, sr)
+                sl, sh = _split(audio, sr, active)
                 audio = sl * lo + sh * hi
             else:
                 audio = audio * lo
             y = y + audio * d
+    # blends that change the sound itself, over their stretch of the song
+    if t_out == "filter_fade":                        # the old song closes down to its bass...
+        y[:, n - L_out:] = fxmod.fx_filter(y[:, n - L_out:], sr, 120.0,
+                                           {"mode": "lowpass", "start_hz": 18000.0, "end_hz": 220.0, "q": 0.9})
+    if t_in == "filter_fade":                         # ...as the new one opens up from its treble
+        y[:, :L_in] = fxmod.fx_filter(y[:, :L_in], sr, 120.0,
+                                      {"mode": "highpass", "start_hz": 2000.0, "end_hz": 25.0, "q": 0.9})
+    if t_in == "drop_swap":                           # (the build: just its top end, until the drop)
+        m = int(L_in * 0.5)
+        y[:, :m] = fxmod.fx_filter(y[:, :m], sr, 120.0, {"mode": "highpass", "start_hz": 900.0, "end_hz": 500.0,
+                                                          "q": 0.8})
+    if t_out == "power_down" and L_out > 0:           # slows to a stop over the middle of the blend
+        a = n - L_out + int(0.3 * L_out)
+        y = np.concatenate([y, np.zeros((y.shape[0], 1), y.dtype)], axis=1)
+        y = fxmod.fx_tape_stop(y, a, int(0.45 * L_out), sr, 1.4)[:, :n]
     return (y * edge).astype(np.float32)
+
+
+def _echo_out(buf, dry, n, L, bpm, sr):
+    """Echo out: the part of the song that's fading away is fed to an echo, whose repeats carry on after it."""
+    u = np.linspace(0.0, 1.0, L)
+    send = dry[:, n - L:n] * (_up(u, 0.3, 0.38) * _down(u, 0.42, 0.5))[None, :].astype(np.float32)
+    wet = fxmod.fx_echo(send, sr, bpm, {"beats": 0.75, "feedback": 0.7, "level": 0.6, "damp_hz": 4500.0})
+    end = min(buf.shape[1], n - L + wet.shape[1])
+    buf[:, n - L:end] += wet[:, :end - (n - L)]
+    return buf
 
 
 def _apply_effects(buf: np.ndarray, track, n: int, bpm: float, sr: int, mute_start: bool = False,
                    mute_end: bool = False) -> np.ndarray:
     # backspin last because it silences everything after it
     effs = [e for e in track.effects if not (mute_start if e.anchor == "start" else mute_end)]
-    effs.sort(key=lambda e: (e.type == "backspin", e.offset))
+    effs.sort(key=lambda e: (e.type in fxmod.STOPPERS, e.offset))
     for e in effs:
         a = int(round(e.offset * sr)) if e.anchor == "start" else n + int(round(e.offset * sr))
         a = max(0, a)
@@ -281,7 +381,61 @@ def _apply_effects(buf: np.ndarray, track, n: int, bpm: float, sr: int, mute_sta
 
 
 # ----------------------------------------------------------------------- master
+BIG_MIX_BYTES = 1 << 30        # a mix bigger than this in memory (~50 minutes) is rendered into a file instead
+
+
+class ScratchMix:
+    """Room for a long mix on disk instead of in memory: a 7-hour mix is ~9 GB of samples, more than most
+    computers can hold at once. It's a numpy array backed by a file (np.memmap), in `folder` (the folder the mix
+    is being saved to, else the temp folder); close() deletes the file."""
+
+    def __init__(self, folder=None):
+        self.folder = folder
+        self.path = None
+        self.arrays: list = []
+
+    def alloc(self, shape) -> np.ndarray:
+        import os
+        import tempfile
+        from pathlib import Path
+        for d in [self.folder, tempfile.gettempdir()]:
+            if not d:
+                continue
+            p = Path(d) / f".lmm-render-{os.getpid()}-{len(self.arrays)}.tmp"
+            try:
+                a = np.memmap(p, dtype=np.float32, mode="w+", shape=shape)
+            except OSError:
+                p.unlink(missing_ok=True)
+                continue
+            self.path = p
+            self.arrays.append((a, p))
+            return a
+        raise MemoryError("There isn't room on the disk for the mix while it's being made.")
+
+    def close(self):
+        import gc
+        gc.collect()                             # (views of the file that are no longer used)
+        for a, p in self.arrays:
+            try:
+                a._mmap.close()                  # (Windows won't delete a file that's still mapped)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self.arrays = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
 def master_limit(mix: np.ndarray, ceiling_db: float = -1.0, sr: int = SR) -> np.ndarray:
+    if mix.shape[1] > 120 * sr:
+        return _master_limit_chunked(mix, ceiling_db, sr)
     thr = 10 ** (ceiling_db / 20)
     peak = np.abs(mix).max(axis=0)
     if peak.max() <= thr:
@@ -292,6 +446,46 @@ def master_limit(mix: np.ndarray, ceiling_db: float = -1.0, sr: int = SR) -> np.
     # same window as the max filter, so the smoothed gain never lets a peak through
     gain = uniform_filter1d(gain, size=win * 4)
     return (mix * gain[None, :]).astype(np.float32)
+
+
+def _master_limit_chunked(mix: np.ndarray, ceiling_db: float, sr: int) -> np.ndarray:
+    """master_limit a minute at a time, in place: the same result, without a second copy of a long mix in memory.
+    Each minute is read with enough of its neighbours for the limiter's look-around, and written back only once
+    the next minute has been read (so it reads the samples as they were)."""
+    thr = 10 ** (ceiling_db / 20)
+    win = int(0.004 * sr) | 1
+    m = win * 8                                     # (max filter + smoothing reach 2 x 2 windows each side)
+    n = mix.shape[1]
+    step = 60 * sr
+    pending = None
+    for a in range(0, n, step):
+        b = min(n, a + step)
+        lo, hi = max(0, a - m), min(n, b + m)
+        ext = np.array(mix[:, lo:hi], dtype=np.float32)
+        if pending is not None:
+            mix[:, pending[0]:pending[1]] = pending[2]
+            pending = None
+        peak = np.abs(ext).max(axis=0)
+        if peak.max() <= thr:
+            continue
+        env = maximum_filter1d(peak, size=win * 4)
+        gain = uniform_filter1d(np.minimum(1.0, thr / (env + 1e-9)), size=win * 4)
+        pending = (a, b, (ext * gain[None, :])[:, a - lo:b - lo].astype(np.float32))
+    if pending is not None:
+        mix[:, pending[0]:pending[1]] = pending[2]
+    return mix
+
+
+def _last_sound(mix: np.ndarray, sr: int) -> int | None:
+    """Index of the last sample above silence (searching back a minute at a time)."""
+    n = mix.shape[1]
+    step = 60 * sr
+    for b in range(n, 0, -step):
+        a = max(0, b - step)
+        nz = np.where(np.abs(mix[:, a:b]).max(axis=0) > 1e-4)[0]
+        if len(nz):
+            return a + int(nz[-1])
+    return None
 
 
 def effective_types(plan: MixPlan, notes: list | None = None) -> dict:
@@ -307,8 +501,14 @@ def effective_types(plan: MixPlan, notes: list | None = None) -> dict:
                 sid = plan.track(uid).song_id
                 if sid not in have:
                     have[sid] = set(stemmod.cached(sid) or {})
-            need = set(stems_needed(kind))
-            if not all(need <= have[plan.track(uid).song_id] for uid in (tr.from_uid, tr.to_uid)):
+            ok = lambda k: all(set(stems_needed(k)) <= have[plan.track(uid).song_id]  # noqa: E731
+                               for uid in (tr.from_uid, tr.to_uid))
+            if not ok(kind) and kind == "stem_guitar_swap" and ok("stem_melody_swap"):
+                kind = "stem_melody_swap"        # (split into 4 stems: the guitars are in with the melodies)
+                if notes is not None:
+                    notes.append(f"Transition {i + 1}: a guitar swap needs both songs split into 6 stems (Settings > "
+                                 "Split into 6 stems), so the melodies swap instead.")
+            elif not ok(kind):
                 kind = "eq_swap"
                 if notes is not None:
                     notes.append(f"Transition {i + 1}: the songs haven't been split into stems, so a normal bass-swap blend was used.")
@@ -318,9 +518,12 @@ def effective_types(plan: MixPlan, notes: list | None = None) -> dict:
 
 def render_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str],
                sr: int = SR, progress=None, notes: list | None = None,
-               window: tuple[float, float] | None = None) -> np.ndarray:
+               window: tuple[float, float] | None = None, scratch: ScratchMix | None = None) -> np.ndarray:
     """The whole mix as audio (2, n). With window=(start, end) in seconds, only that stretch of the mix is
-    rendered (and returned): just the songs playing then, and only the parts of them that are heard."""
+    rendered (and returned): just the songs playing then, and only the parts of them that are heard.
+
+    scratch: where a long mix (over BIG_MIX_BYTES) is built, on disk rather than in memory. The result is then a
+    view of that file: use it before scratch.close()."""
     missing = sorted({lib[t.song_id].title or t.song_id for t in plan.tracks if t.song_id not in paths})
     if missing:
         raise MissingSongsError("Cannot find these songs: " + ", ".join(missing))
@@ -329,7 +532,10 @@ def render_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str
     slots = timeline(plan, sr)
     tail = int(fxmod.TAIL_SECONDS * sr)
     total = slots[-1].end + tail
-    mix = np.zeros((2, total), dtype=np.float32)
+    if window is None and scratch is not None and total * 8 > BIG_MIX_BYTES:
+        mix = scratch.alloc((2, total))                     # (a new file is all zeros)
+    else:
+        mix = np.zeros((2, total), dtype=np.float32)
     kinds = effective_types(plan, notes)
     w0 = w1 = None
     if window is not None:
@@ -375,8 +581,13 @@ def render_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str
         gain = np.float32(10 ** (t.gain_db / 20))
         x = x * gain
         st = {k: v * gain for k, v in st.items()}
-        x = _shape_track(x, slot, sr, t_in, t_out, st, no_vocals=no_vocals)
+        dry = x
+        x = _shape_track(x, slot, sr, t_in, t_out, st, no_vocals=no_vocals,
+                         active=None if part is None else (max(0, part[0]), min(n, part[1])))
         buf = np.concatenate([x, np.zeros((2, tail), dtype=np.float32)], axis=1)
+        if t_out == "echo_out" and slot.overlap_out > 0:
+            buf = _echo_out(buf, dry, n, slot.overlap_out, t.bpm or plan.master_bpm, sr)
+        del dry
         buf = _apply_effects(buf, t, n, t.bpm or plan.master_bpm, sr,
                              mute_start=bool(slot.trans_in and not slot.trans_in.fx),
                              mute_end=bool(slot.trans_out and not slot.trans_out.fx))
@@ -387,7 +598,7 @@ def render_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str
     if w0 is not None:
         return master_limit(mix[:, w0:w1], -1.0, sr)
     # trim silent tail
-    nz = np.where(np.abs(mix).max(axis=0) > 1e-4)[0]
-    if len(nz):
-        mix = mix[:, : min(total, nz[-1] + int(0.25 * sr))]
+    last = _last_sound(mix, sr)
+    if last is not None:
+        mix = mix[:, : min(total, last + int(0.25 * sr))]
     return master_limit(mix, -1.0, sr)

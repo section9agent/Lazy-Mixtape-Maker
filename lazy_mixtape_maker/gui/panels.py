@@ -23,6 +23,10 @@ TRANSITION_LABELS = {
     "crossfade": "Crossfade",
     "cut_fx": "Cut with an effect",
     "cut": "Hard cut",
+    "filter_fade": "Filter fade - this song closes down to its bass as the next opens up from its treble",
+    "echo_out": "Echo out - this song drops away, leaving its echoes ringing over the next",
+    "drop_swap": "Drop swap - the next song builds quietly underneath, then takes over on the middle beat",
+    "power_down": "Power down - this song slows to a stop like a switched-off turntable, the next starts",
     "stem_bass": "Stems: true bass swap",
     "stem_blend": "Stems: bass and singers swap (one singer at a time)",
     "stem_drums_first": "Stems: drums first - the next beat slides in under this song",
@@ -32,6 +36,13 @@ TRANSITION_LABELS = {
     "stem_acapella_out": "Stems: a cappella out - this singer alone, then the next song",
     "stem_mashup": "Stems: mashup - this singer over the next song's music",
     "stem_vocal_in": "Stems: next singer arrives over this song's music",
+    "stem_melody_swap": "Stems: melody swap - the next song's melody / synths take over first, then the beat",
+    "stem_guitar_swap": "Stems: guitar swap - the guitars change over first (songs split into 6 stems)",
+    "stem_layers": "Stems: layer by layer - drums, then bass, then the music, then the singer change over",
+    "stem_call_response": "Stems: call and response - the two singers trade lines back and forth",
+    "stem_double_drop": "Stems: double drop - both songs' beats play together in the middle, the basses swap",
+    "stem_strip_build": "Stems: strip down, build up - this song strips away from the top, the next builds from the bass",
+    "stem_beat_swap": "Stems: beat swap - the drums switch in an instant on the middle beat, the rest glides",
 }
 
 
@@ -527,7 +538,8 @@ class EffectsTab(_Tab):
         i = self.idx()
         kind = self.kind.currentData()
         beat = 60.0 / (self.state.selected_track().bpm or self.state.plan.master_bpm)
-        dur = {"backspin": 1.6, "cut": 4 * beat, "stutter": 2 * beat}.get(kind, 8 * beat)
+        dur = {"backspin": 1.6, "tape_stop": 2 * beat, "cut": 4 * beat, "stutter": 2 * beat, "reverse": 2 * beat,
+               "noise_riser": 8 * beat}.get(kind, 8 * beat)
         holder = {}
 
         def fn(p, lib):
@@ -577,10 +589,27 @@ class TrackVisualTab(_Tab):
         self.b_clip.setToolTip("Show a video file (looped) instead of a visual while this song plays")
         clip.addWidget(self.b_clip); clip.addStretch(1)
         lay.addLayout(clip)
-        self.pic = QLabel()
-        self.pic.setFixedSize(256, 144)
+        from .fit import FitImage
+        self.pic = FitImage(QSize(320, 180))          # (as big as there's room for, up to 480 x 270)
+        self.pic.setMaximumSize(QSize(480, 270))
         self.pic.setStyleSheet("background:#111;border-radius:6px")
         lay.addWidget(self.pic)
+        live = QHBoxLayout()
+        self.b_live = QPushButton("▶ Live preview")
+        self.b_live.setCheckable(True)
+        self.b_live.setToolTip("See this song's visual (or video clip) moving, on its own: no transitions, small size")
+        live.addWidget(self.b_live)
+        live.addStretch(1)
+        lay.addLayout(live)
+        self._worker = None                           # draws the live preview / a clip's still, on its own thread
+        self._live_t0 = 0.0
+        self._live_k = 0
+        self._still_for = None
+        from PySide6.QtCore import QTimer
+        self._timer = QTimer(self)
+        self._timer.setInterval(66)
+        self._timer.timeout.connect(self._live_tick)
+        self.b_live.toggled.connect(self._live_toggled)
         self.note = QLabel()
         self.note.setWordWrap(True); self.note.setStyleSheet("color:#8b93a1")
         lay.addWidget(self.note)
@@ -592,7 +621,11 @@ class TrackVisualTab(_Tab):
         self._refresh()
 
     def _resolved(self):
-        return resolve_assignments(self.state.plan, self.state.lib, self.state.video, self.state.shaders)
+        st = self.state
+        key = (st.gen, len(st.shaders.all()), id(st.plan))
+        if getattr(self, "_res", None) is None or self._res[0] != key:
+            self._res = (key, resolve_assignments(st.plan, st.lib, st.video, st.shaders))
+        return self._res[1]
 
     def _refresh(self):
         t = self.state.selected_track()
@@ -626,11 +659,13 @@ class TrackVisualTab(_Tab):
         sh = self.state.shaders.get(sid)
         if str(sid).startswith("@clip:"):
             self.head.setText(self.head.text() + f"<br>Video clip: <b>{Path(sid[6:]).name}</b>")
-            self.pic.setText("video clip")
+            self._still(("clip", sid[6:]))
         elif own_video:
             self.head.setText(self.head.text() + "<br>This song is a video file, so its own video is shown. "
                               "Pick a visual in the list to use that instead; pick “▶ This song's own video” to switch back.")
-            self.pic.setText("its own video")
+            self._still(("video", path))
+        elif sh and self.b_live.isChecked():
+            pass                                       # (the live preview is showing it)
         elif sh:
             pm = self.thumbs.get(sh)
             if pm:
@@ -641,6 +676,101 @@ class TrackVisualTab(_Tab):
         self.note.setText("" if mode == "per_song" else
                           f"Video mode is “{MODE_LABELS[mode]}”. Picking a visual here switches to “I choose per song” "
                           "and keeps everyone else's visual as it is now.")
+
+    # ------------------------------------------------------------------ previews
+    def _target(self):
+        """What this song shows: ("shader", Shader) / ("clip", file) / ("video", file), or None."""
+        t = self.state.selected_track()
+        if t is None:
+            return None
+        res = self._resolved()
+        i = self.idx()
+        sid = res[i] if i < len(res) else ""
+        path = self.state.paths.get(t.song_id)
+        v = self.state.video
+        if str(sid).startswith("@clip:"):
+            return ("clip", sid[6:])
+        if v.use_video and path and is_video_file(path) and not (v.mode == "per_song" and v.assignments.get(t.uid)):
+            return ("video", path)
+        sh = self.state.shaders.get(sid)
+        return ("shader", sh) if sh else None
+
+    def _ensure_worker(self):
+        if self._worker is None:
+            from .workers import FrameWorker
+            self._worker = FrameWorker(320, 180, self)
+            self._worker.frame.connect(self._frame)
+            self._worker.unavailable.connect(lambda m: self.pic.setText("Previews need OpenGL 3.3"))
+            self._worker.failed.connect(lambda m, _t: self.pic.setText("Couldn't draw it:\n" + m[-200:]))
+            self._worker.start()
+        return self._worker
+
+    @staticmethod
+    def _job(target, t, k):
+        kind, what = target
+
+        def job(r):
+            if kind == "shader":
+                from ..video import AudioTexture
+                if not isinstance(r.audio, AudioTexture) or r.audio.mono is not None:
+                    r.audio = AudioTexture(None)       # (a gentle stand-in beat for music-reactive visuals)
+                r.last_t = -1.0
+                r.update_audio(t)
+                r.draw_shader(what, t, k, 0)
+            elif not r.draw_video(what, t, 0, loop=True):
+                raise RuntimeError(f"Couldn't read the video {Path(what).name}")
+            return r.composite(0.0)
+        return job
+
+    def _still(self, target):
+        """A clip's (or the song's own video's) picture, a second in."""
+        if self.b_live.isChecked():
+            return
+        if self._still_for == target and self.pic.pixmap() is not None:
+            return
+        self._still_for = target
+        self.pic.setText("…")
+        self._ensure_worker().submit(self._job(target, 1.0, 0), ("still", target))
+
+    def _frame(self, img, tag):
+        from PySide6.QtGui import QPixmap
+        if tag == "live" and not self.b_live.isChecked():
+            return
+        if isinstance(tag, tuple) and tag[0] == "still" and (self.b_live.isChecked() or tag[1] != self._still_for):
+            return
+        self.pic.setPixmap(QPixmap.fromImage(img))
+
+    def _live_toggled(self, on):
+        import time
+        self.b_live.setText("❚❚ Stop preview" if on else "▶ Live preview")
+        if on:
+            self._live_t0 = time.monotonic()
+            self._ensure_worker()
+            self._timer.start()
+        else:
+            self._timer.stop()
+            self._still_for = None
+            self._refresh()
+
+    def _live_tick(self):
+        import time
+        target = self._target()
+        if target is None or not self.isVisible():
+            return
+        self._live_k += 1
+        self._worker.submit(self._job(target, time.monotonic() - self._live_t0, self._live_k), "live")
+
+    def hideEvent(self, e):
+        if self.b_live.isChecked():
+            self.b_live.setChecked(False)
+        super().hideEvent(e)
+
+    def shutdown(self):
+        self._timer.stop()
+        if self._worker is not None:
+            self._worker.stop()
+            self._worker.wait(3000)
+            self._worker = None
 
     def _choose_clip(self):
         if self.idx() < 0:

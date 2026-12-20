@@ -142,6 +142,8 @@ def test_about_window_and_menu(app, tmp_path, monkeypatch):
     for name in ("librosa", "Qt / PySide6", "ModernGL", "FFmpeg", "Shadertoy", "Mutagen"):
         assert name in html
     assert "Claude" in about.AUTHORS and "Emmanuel Hoachlander" in about.AUTHORS
+    from PySide6.QtWidgets import QLabel
+    assert d.findChild(QLabel, "motto").text() == "YOU CAN'T REPLACE A REAL DJ"       # under the credits
     assert "section9agent%40hotmail.com" in about.DONATE_URL and about.DONATE_URL.startswith("https://www.paypal.com/donate")
     assert d.auto.isChecked()
     d.auto.setChecked(False)

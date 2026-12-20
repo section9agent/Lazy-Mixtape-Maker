@@ -1,6 +1,7 @@
 """App-wide preferences kept in a small JSON file next to the saved visuals."""
 from __future__ import annotations
 
+import builtins
 import json
 
 from .visuals import data_dir
@@ -34,6 +35,27 @@ def set(key: str, value) -> None:  # noqa: A001
         f.write_text(json.dumps(d, indent=1), encoding="utf-8")
     except OSError:
         pass
+
+
+_avoid_cache: dict = {}
+
+
+def avoid() -> builtins.set:
+    """Transitions and effects never to use when the app chooses: "tr:<audio transition>", "fx:<effect>",
+    "vtr:<video transition>"."""
+    f = _file()
+    try:
+        stamp = f.stat().st_mtime_ns
+    except OSError:
+        stamp = None
+    if _avoid_cache.get("stamp", "x") != stamp:
+        _avoid_cache.update(stamp=stamp, value=builtins.set(get("avoid") or []))
+    return builtins.set(_avoid_cache["value"])
+
+
+def set_avoid(keys) -> None:
+    set("avoid", sorted(keys))
+    _avoid_cache.clear()
 
 
 def overlay_enabled() -> bool:

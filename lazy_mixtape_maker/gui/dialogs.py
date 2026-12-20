@@ -63,6 +63,10 @@ class GenerateDialog(QDialog):
         lay.addLayout(form)
         for w in (self.order, self.key, self.fx):
             lay.addWidget(w)
+        b_avoid = QPushButton("Transitions and effects to never use…")
+        b_avoid.setToolTip("Rule out transitions and effects (a backspin, say) so the AI never picks them")
+        b_avoid.clicked.connect(self._avoid)
+        lay.addWidget(b_avoid)
         self.rebuild = QCheckBox("Rebuild the whole mix with these settings now")
         if project:
             self.rebuild.setToolTip("Off: the settings are applied to the mix as it is (tempo, blends, keys, effects the AI "
@@ -85,6 +89,10 @@ class GenerateDialog(QDialog):
 
     def _sync(self):
         self.clip.setEnabled(self.mode.currentData() == "clips")
+
+    def _avoid(self):
+        from .avoid_dialog import AvoidDialog
+        AvoidDialog(self).exec()
 
     def result_settings(self) -> MixSettings:
         s = MixSettings(**{k: getattr(self.s, k) for k in self.s.__dataclass_fields__})

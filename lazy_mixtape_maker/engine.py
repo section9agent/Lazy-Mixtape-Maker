@@ -6,7 +6,7 @@ from pathlib import Path
 from . import audio_io, cue as cuemod
 from .analysis import analyze_file
 from .plan import MixSettings, plan_mix
-from .render import render_mix
+from .render import ScratchMix, render_mix
 from .session import Session
 
 
@@ -39,7 +39,13 @@ def export_session(session: Session, out_path, progress=None, write_cue: bool = 
     out_path = Path(out_path)
     notes: list = []
     if audio is None:
-        audio = render_mix(session.plan, session.library, session.paths, progress=progress, notes=notes)
+        with ScratchMix(out_path.parent) as scratch:           # (a long mix is built on the disk, not in memory)
+            audio = render_mix(session.plan, session.library, session.paths, progress=progress, notes=notes,
+                               scratch=scratch)
+            res = export_session(session, out_path, progress, write_cue, audio=audio)
+            res["notes"] = notes
+            del audio
+            return res
     meta = {"title": session.name, "artist": "Lazy Mixtape Maker"}
     audio_io.write_audio(out_path, audio, metadata=meta)
     result = {"audio": str(out_path), "seconds": audio.shape[1] / audio_io.SR, "notes": notes}
@@ -59,15 +65,18 @@ def export_both(session: Session, audio_path, video_path, video_settings=None, s
     from .video import render_video
 
     say = progress or (lambda msg, frac: None)
-    audio = render_mix(session.plan, session.library, session.paths, progress=lambda m, f: say(m, 0.35 * f))
-    if cancel and cancel():
-        from .video import Cancelled
-        raise Cancelled("Cancelled")
-    res = export_session(session, audio_path, write_cue=write_cue, audio=audio)
-    say("saved the audio", 0.38)
-    vid = render_video(session.plan, session.library, session.paths, video_path, video_settings, shaders,
-                       audio=audio, progress=lambda m, f: say(m, 0.38 + 0.62 * f), cancel=cancel,
-                       extra=session.extra)
+    with ScratchMix(Path(audio_path).parent) as scratch:
+        audio = render_mix(session.plan, session.library, session.paths, progress=lambda m, f: say(m, 0.35 * f),
+                           scratch=scratch)
+        if cancel and cancel():
+            from .video import Cancelled
+            raise Cancelled("Cancelled")
+        res = export_session(session, audio_path, write_cue=write_cue, audio=audio)
+        say("saved the audio", 0.38)
+        vid = render_video(session.plan, session.library, session.paths, video_path, video_settings, shaders,
+                           audio=audio, progress=lambda m, f: say(m, 0.38 + 0.62 * f), cancel=cancel,
+                           extra=session.extra)
+        del audio
     res.update(video=vid["video"], warnings=vid.get("warnings", []))
     return res
 

@@ -28,6 +28,17 @@ EFFECT_TYPES = {
             "defaults": {"mode": "gate", "division": 0.5, "duty": 0.5, "floor": 0.0}},
     "stutter": {"label": "Stutter (beat repeat)", "send": False,
                 "defaults": {"beats": 0.5, "roll": "yes", "level": 1.0}},
+    "tape_stop": {"label": "Tape stop (power down)", "send": False, "defaults": {"curve": 1.6}},
+    "bitcrush": {"label": "Bitcrusher (lo-fi)", "send": False,
+                 "defaults": {"bits": 6.0, "rate_hz": 6000.0, "mix": 1.0}},
+    "phaser": {"label": "Phaser", "send": False,
+               "defaults": {"rate_hz": 0.4, "depth": 0.85, "feedback": 0.55, "stages": 6.0}},
+    "reverse": {"label": "Reverse", "send": False, "defaults": {"level": 1.0}},
+    "telephone": {"label": "Telephone / radio", "send": False,
+                  "defaults": {"low_hz": 450.0, "high_hz": 3000.0, "drive": 2.5}},
+    "autopan": {"label": "Auto-pan", "send": False, "defaults": {"beats": 1.0, "depth": 0.9}},
+    "noise_riser": {"label": "Noise riser (whoosh)", "send": True,
+                    "defaults": {"level": 0.25, "start_hz": 300.0, "end_hz": 9000.0}},
 }
 # the fixed choices of text parameters (the editor shows them as drop-downs)
 CHOICES = {
@@ -35,6 +46,8 @@ CHOICES = {
     "cut": {"mode": ["gate", "bass_kill", "highs_kill"]},
     "stutter": {"roll": ["yes", "no"]},
 }
+# effects that stop the song: everything after them is silent
+STOPPERS = ("backspin", "tape_stop")
 
 
 def default_params(kind: str) -> dict:
@@ -215,6 +228,101 @@ def fx_stutter(x, sr, bpm, p):
     return out * lvl
 
 
+def fx_tape_stop(buf, a, n_region, sr, curve=1.6):
+    """The record or tape slowing to a stop: the playhead's speed falls from 1 to 0 over the region (the pitch
+    drops with it), then silence for the rest of the track."""
+    n_region = int(min(n_region, buf.shape[1] - a))
+    if n_region < 64:
+        return buf
+    k = np.arange(n_region, dtype=np.float64) / n_region
+    c = max(0.5, float(curve))
+    speed = (1.0 - k) ** c                                    # 1 -> 0
+    pos = a + np.cumsum(speed)
+    idx = np.arange(buf.shape[1], dtype=np.float64)
+    out = np.empty((buf.shape[0], n_region), dtype=np.float32)
+    for ch in range(buf.shape[0]):
+        out[ch] = np.interp(pos, idx, buf[ch])
+    out *= np.minimum(1.0, (1.0 - k) * 8.0).astype(np.float32)   # (no click at the very end)
+    buf[:, a:a + n_region] = out
+    buf[:, a + n_region:] = 0.0
+    return buf
+
+
+def fx_bitcrush(x, sr, bpm, p):
+    """Lo-fi: fewer bits (coarser steps) and a lower sample rate (held samples), like an old sampler."""
+    bits = float(np.clip(p["bits"], 2.0, 16.0))
+    step = 2.0 / (2 ** bits)
+    hold = max(1, int(round(sr / max(500.0, float(p["rate_hz"])))))
+    n = x.shape[1]
+    idx = (np.arange(n) // hold) * hold
+    y = np.round(x[:, idx] / step) * step
+    m = float(np.clip(p["mix"], 0.0, 1.0))
+    return (x * (1 - m) + y * m).astype(np.float32)
+
+
+def fx_phaser(x, sr, bpm, p):
+    """Swirling notches: a chain of all-pass filters whose frequency sweeps up and down, mixed with the dry."""
+    n = x.shape[1]
+    stages = int(np.clip(p["stages"], 2, 12))
+    depth = float(np.clip(p["depth"], 0.0, 1.0))
+    fb = float(np.clip(p["feedback"], 0.0, 0.9))
+    block = 256
+    out = np.empty_like(x)
+    zi = np.zeros((stages, x.shape[0], 2))
+    last = np.zeros(x.shape[0], np.float32)
+    for bi in range(0, n, block):
+        b = min(n, bi + block)
+        t = bi / sr
+        lfo = 0.5 * (1 + math.sin(2 * math.pi * float(p["rate_hz"]) * t))
+        fc = 200.0 * (4000.0 / 200.0) ** lfo
+        w = math.tan(math.pi * min(fc, sr * 0.45) / sr)
+        c = (w - 1) / (w + 1)
+        sos = np.tile([c, 1.0, 0.0, 1.0, c, 0.0], (stages, 1))
+        seg = x[:, bi:b] + fb * last[:, None]
+        y, zi = signal.sosfilt(sos, seg, axis=-1, zi=zi)
+        last = y[:, -1].astype(np.float32)
+        out[:, bi:b] = 0.5 * x[:, bi:b] + 0.5 * (x[:, bi:b] * (1 - depth) + y * depth)
+    return out.astype(np.float32)
+
+
+def fx_reverse(x, sr, bpm, p):
+    return (x[:, ::-1] * float(np.clip(p["level"], 0.0, 2.0))).astype(np.float32)
+
+
+def fx_telephone(x, sr, bpm, p):
+    """A small speaker: only the middle frequencies, a little overdriven."""
+    lo, hi = float(p["low_hz"]), min(float(p["high_hz"]), sr * 0.45)
+    sos = signal.butter(4, [max(30.0, lo), max(lo + 50.0, hi)], "bandpass", fs=sr, output="sos")
+    y = signal.sosfilt(sos, x, axis=-1)
+    d = max(1.0, float(p["drive"]))
+    y = np.tanh(y * d) / np.tanh(d) * 0.9
+    return y.astype(np.float32)
+
+
+def fx_autopan(x, sr, bpm, p):
+    """The sound swings left and right in time with the beat."""
+    n = x.shape[1]
+    period = max(0.05, float(p["beats"]) * 60.0 / bpm)
+    pan = float(np.clip(p["depth"], 0.0, 1.0)) * np.sin(2 * math.pi * np.arange(n) / (period * sr))
+    mono = x.mean(axis=0)
+    left = mono * np.sqrt((1 - pan) / 2) * math.sqrt(2)
+    right = mono * np.sqrt((1 + pan) / 2) * math.sqrt(2)
+    return np.stack([left, right]).astype(np.float32)
+
+
+def fx_noise_riser(x, sr, bpm, p):
+    """A white-noise whoosh rising in pitch and volume over the region (added on top)."""
+    n = x.shape[1]
+    rng = np.random.default_rng(7)
+    noise = rng.standard_normal((2, n)).astype(np.float32)
+    f0, f1 = float(p["start_hz"]), float(p["end_hz"])
+    y = fx_filter(noise, sr, bpm, {"mode": "lowpass", "start_hz": f0 * 3, "end_hz": f1, "q": 2.0})
+    y = fx_filter(y, sr, bpm, {"mode": "highpass", "start_hz": f0, "end_hz": f1 * 0.4, "q": 1.0})
+    env = np.linspace(0.0, 1.0, n, dtype=np.float32) ** 2
+    y = y / (np.abs(y).max() + 1e-9) * env * float(np.clip(p["level"], 0.0, 1.0))
+    return y.astype(np.float32)
+
+
 # ---------------------------------------------------------------------- driver
 def apply_effect(buf: np.ndarray, a: int, length: int, spec: dict, sr: int, bpm: float) -> np.ndarray:
     """Apply one effect to `buf` (2, N) in place over [a, a+length). `buf`
@@ -231,13 +339,18 @@ def apply_effect(buf: np.ndarray, a: int, length: int, spec: dict, sr: int, bpm:
         return buf
     if kind == "backspin":
         return fx_backspin(buf, a, b - a, sr, params["speed"])
+    if kind == "tape_stop":
+        return fx_tape_stop(buf, a, b - a, sr, params["curve"])
     seg = buf[:, a:b].copy()
-    if kind in ("echo", "delay", "reverb"):
-        wet = {"echo": fx_echo, "delay": fx_delay, "reverb": fx_reverb}[kind](seg, sr, bpm, params)
+    if kind in ("echo", "delay", "reverb", "noise_riser"):
+        wet = {"echo": fx_echo, "delay": fx_delay, "reverb": fx_reverb,
+               "noise_riser": fx_noise_riser}[kind](seg, sr, bpm, params)
         end = min(N, a + wet.shape[1])
         buf[:, a:end] += wet[:, : end - a]
         return buf
-    proc = {"filter": fx_filter, "flange": fx_flange, "cut": fx_cut, "stutter": fx_stutter}[kind](seg, sr, bpm, params)
+    proc = {"filter": fx_filter, "flange": fx_flange, "cut": fx_cut, "stutter": fx_stutter, "bitcrush": fx_bitcrush,
+            "phaser": fx_phaser, "reverse": fx_reverse, "telephone": fx_telephone,
+            "autopan": fx_autopan}[kind](seg, sr, bpm, params)
     ramp = min(int(0.02 * sr), (b - a) // 2)
     w = np.ones(b - a, dtype=np.float32)
     if ramp > 0:

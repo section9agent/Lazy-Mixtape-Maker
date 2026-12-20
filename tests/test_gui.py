@@ -105,7 +105,7 @@ def test_shader_manager(app, tmp_path, monkeypatch):
     for r in range(m.list.count()):
         if m.list.item(r).data(0x100) == builtin.id:
             m.list.setCurrentRow(r)
-    assert not m.b_remove.isEnabled()          # built-ins can't be removed
+        assert m.b_remove.isEnabled() and "built-in" in m.b_remove.toolTip()   # (removing one only hides it)
     m.shutdown(); thumbs.shutdown()
 
 

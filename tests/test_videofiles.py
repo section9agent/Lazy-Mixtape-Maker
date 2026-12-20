@@ -406,3 +406,29 @@ def test_shaders_live_in_a_folder_called_shaders(tmp_path, monkeypatch):
     (old / "keep.txt").write_text("x")
     L = visuals.ShaderLibrary()
     assert L.folder == data_dir() / "shaders" and (L.folder / "keep.txt").exists() and not old.exists()
+
+
+def test_portrait_videos_sit_on_a_blurred_copy_of_themselves(tmp_path):
+    """A portrait clip is shown whole in the middle; the sides are a zoomed, blurred copy of it (not black bars,
+    not a crop that loses most of it). Landscape ones fill the frame as before. A phone video stored on its side
+    with a rotation note counts as portrait."""
+    import subprocess
+
+    from lazy_mixtape_maker import audio_io
+    from lazy_mixtape_maker.video import VideoSource, fit_filter
+    ff = audio_io.ffmpeg()
+    portrait, land, turned = tmp_path / "p.mp4", tmp_path / "l.mp4", tmp_path / "r.mp4"
+    for f, size in ((portrait, "360x640"), (land, "640x360")):
+        subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=red:size={size}:rate=30:duration=2",
+                        "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=red:t=fill", "-pix_fmt", "yuv420p", str(f)], check=True)
+    subprocess.run([ff, "-v", "error", "-y", "-display_rotation", "90", "-i", str(land), "-c", "copy", str(turned)],
+                   check=True)
+    assert audio_io.video_size(portrait) == (360, 640) and audio_io.video_size(turned) == (360, 640)
+    assert "overlay" in fit_filter(portrait, 320, 180, 30) and "overlay" in fit_filter(turned, 320, 180, 30)
+    assert "overlay" not in fit_filter(land, 320, 180, 30)
+    v = VideoSource(portrait, 320, 180)
+    fr = np.frombuffer(v.frame_at(0.5), np.uint8).reshape(180, 320, 3).astype(int)
+    v.close()
+    middle, side = fr[90, 160], fr[90, 10]
+    assert middle[0] > 200 and middle[1] < 40                      # the clip itself, whole, in the middle
+    assert 100 < side[0] < 235 and side[1] < 60                     # the sides: its colour, darkened (not black)

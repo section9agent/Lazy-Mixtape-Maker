@@ -91,6 +91,12 @@ def resolve(params: TransitionParams, seed, index: int) -> TransitionParams:
         return params
     pool = [k for k in KEYS if params.type == "random" or (params.type == "random_standard" and KIND[k] == "standard")
             or (params.type == "random_rhythm" and KIND[k] == "rhythm")]
+    try:                                            # never the ones you've ruled out (Mix > Never use)
+        from . import prefs
+        out = {k[4:] for k in prefs.avoid() if k.startswith("vtr:")}
+        pool = [k for k in pool if k not in out] or pool
+    except Exception:  # noqa: BLE001
+        pass
     rng = random.Random(f"{seed}:transition:{index}")
     pick = rng.choice(pool)
     if index > 0:                                   # not the same one twice in a row

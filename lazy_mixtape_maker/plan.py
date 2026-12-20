@@ -23,11 +23,17 @@ from .tempo import RateCurve, build_curve
 
 # Transitions that mix a song's stems (they need the optional stems add-on; without stems they play as eq_swap).
 STEM_TYPES = ("stem_bass", "stem_blend", "stem_drums_first", "stem_drums_last", "stem_instrumental", "stem_breakdown",
-              "stem_acapella_out", "stem_mashup", "stem_vocal_in")
-# what the AI picks from for "Stem blends" (the mashup-style ones depend on the singing, so they are left to you)
-AUTO_STEM_TYPES = (("stem_blend", 0.35), ("stem_bass", 0.15), ("stem_drums_first", 0.15), ("stem_instrumental", 0.15),
-                   ("stem_drums_last", 0.1), ("stem_breakdown", 0.1))
-TRANSITION_TYPES = ("eq_swap", "crossfade", "cut_fx", "cut") + STEM_TYPES
+              "stem_acapella_out", "stem_mashup", "stem_vocal_in", "stem_melody_swap", "stem_guitar_swap",
+              "stem_layers", "stem_call_response", "stem_double_drop", "stem_strip_build", "stem_beat_swap")
+# what the AI picks from for "Stem blends" (the mashup-style ones depend on the singing, so they are left to you;
+# the guitar swap needs songs split into 6 stems)
+AUTO_STEM_TYPES = (("stem_blend", 0.24), ("stem_bass", 0.12), ("stem_drums_first", 0.12), ("stem_instrumental", 0.1),
+                   ("stem_drums_last", 0.08), ("stem_breakdown", 0.07), ("stem_melody_swap", 0.08),
+                   ("stem_layers", 0.06), ("stem_double_drop", 0.05), ("stem_strip_build", 0.05),
+                   ("stem_beat_swap", 0.05))
+# blends that do something to the sound as well as the volume (no stems needed)
+FX_BLEND_TYPES = ("filter_fade", "echo_out", "drop_swap", "power_down")
+TRANSITION_TYPES = ("eq_swap", "crossfade", "cut_fx", "cut") + FX_BLEND_TYPES + STEM_TYPES
 
 
 def _uid() -> str:
@@ -93,6 +99,8 @@ class MixSettings:
     seed: int = 0
     shuffle: int = 0                   # set by "New mix": picks a different (still smooth) song order; 0 = the best one
     cue_point: str = "start"           # where the cue sheet marks each track: start | middle | end
+    avoid: list = field(default_factory=list)   # "tr:<transition>" / "fx:<effect>" the AI must never use (plus the
+                                                # app-wide list in the preferences, see avoided())
 
 
 @dataclass
@@ -298,7 +306,38 @@ def _blend_bars(a_an: SongAnalysis, b_an: SongAnalysis, want: int) -> int:
     return max(1, bars)
 
 
-def _auto_transition(a: TrackPlan, b: TrackPlan, tr_matched: bool, plan: MixPlan, lib, rng: random.Random) -> tuple[str, int]:
+def avoided(plan: "MixPlan | None" = None) -> set:
+    """The transitions and effects the AI mustn't use: this mix's own list and the app-wide one (Mix > Never use)."""
+    out = set(plan.settings.avoid or []) if plan is not None else set()
+    try:
+        from . import prefs
+        out |= prefs.avoid()
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _auto_transition(a, b, tr_matched, plan, lib, rng):
+    """_choose_transition, then (when that kind is one you never want) the nearest kind you do allow."""
+    ttype, beats = _choose_transition(a, b, tr_matched, plan, lib, rng)
+    avoid = avoided(plan)
+    if f"tr:{ttype}" not in avoid:
+        return ttype, beats
+    if beats > 0:
+        style = plan.settings.transition_style
+        order = ["eq_swap", "crossfade"] + ([k for k, _w in AUTO_STEM_TYPES] if style == "stem_blend" else [])
+        if ttype in STEM_TYPES:
+            order = [k for k, _w in AUTO_STEM_TYPES] + ["eq_swap", "crossfade"]
+        for k in order:
+            if f"tr:{k}" not in avoid:
+                return k, beats
+    for k in ("cut_fx", "cut"):
+        if f"tr:{k}" not in avoid:
+            return k, 0
+    return ttype, beats                           # (everything is ruled out: something has to join the songs)
+
+
+def _choose_transition(a: TrackPlan, b: TrackPlan, tr_matched: bool, plan: MixPlan, lib, rng: random.Random) -> tuple[str, int]:
     s = plan.settings
     style = s.transition_style
     if style == "cut" or not tr_matched:
@@ -319,12 +358,37 @@ def _auto_transition(a: TrackPlan, b: TrackPlan, tr_matched: bool, plan: MixPlan
             ttype = rng.choices(kinds, weights)[0]
         else:
             ttype = "crossfade"
-    elif ttype == "eq_swap" and rng.random() < 0.2:
-        ttype = "crossfade"
+    elif ttype == "eq_swap":                 # some variety: mostly bass swaps, now and then something else
+        r = rng.random()
+        if r < 0.2:
+            ttype = "crossfade"
+        elif r < 0.27:
+            ttype = "filter_fade"
+        elif r < 0.32:
+            ttype = "echo_out"
+        elif r < 0.355:
+            ttype = "drop_swap"
+        elif r < 0.37:
+            ttype = "power_down"
     return ttype, bars * 4
 
 
 def _auto_effects(a: TrackPlan, b: TrackPlan, tr: Transition, plan: MixPlan, rng: random.Random):
+    """_pick_effects, without the effects you never want: it picks again (up to a few times), and leaves out
+    what's still ruled out."""
+    avoid = {k[3:] for k in avoided(plan) if k.startswith("fx:")}
+    na, nb = len(a.effects), len(b.effects)
+    for _ in range(6):
+        _pick_effects(a, b, tr, plan, rng)
+        if not any(e.type in avoid for e in a.effects[na:] + b.effects[nb:]):
+            return
+        del a.effects[na:], b.effects[nb:]
+    _pick_effects(a, b, tr, plan, rng)
+    a.effects[na:] = [e for e in a.effects[na:] if e.type not in avoid]
+    b.effects[nb:] = [e for e in b.effects[nb:] if e.type not in avoid]
+
+
+def _pick_effects(a: TrackPlan, b: TrackPlan, tr: Transition, plan: MixPlan, rng: random.Random):
     """Give the AI mixer some flavour: one effect per transition, sometimes none."""
     s = plan.settings
     if not s.use_effects:
@@ -334,9 +398,15 @@ def _auto_effects(a: TrackPlan, b: TrackPlan, tr: Transition, plan: MixPlan, rng
     if tr.type == "cut_fx":
         beat = 60.0 / max(1.0, a.bpm or plan.master_bpm)
         r = rng.random()
-        if r < 0.30:
+        if r < 0.22:
             d = 1.6
             a.effects.append(Effect("backspin", "end", -d, d, {}, True))
+        elif r < 0.30:                              # the record powers down
+            a.effects.append(Effect("tape_stop", "end", -2 * beat, 2 * beat, {"curve": 1.6}, True))
+        elif r < 0.36:                              # a whoosh builds over the last bars
+            a.effects.append(Effect("noise_riser", "end", -8 * beat, 8 * beat, {"level": 0.22}, True))
+            a.effects.append(Effect("filter", "end", -8 * beat, 8 * beat,
+                                    {"mode": "highpass", "start_hz": 30.0, "end_hz": 900.0}, True))
         elif r < 0.58:
             a.effects.append(Effect("filter", "end", -4 * beat, 4 * beat,
                                     {"mode": "lowpass", "start_hz": 16000.0, "end_hz": 500.0}, True))
@@ -371,6 +441,16 @@ def _auto_effects(a: TrackPlan, b: TrackPlan, tr: Transition, plan: MixPlan, rng
     elif r < 0.76 and L >= 4 * beat:
         a.effects.append(Effect("stutter", "end", -2 * beat, 2 * beat,
                                 {"beats": 0.5, "roll": "yes", "level": 1.0}, True))
+    elif r < 0.81:
+        b.effects.append(Effect("phaser", "start", 0.0, L * 0.6, {"rate_hz": 0.3}, True))
+    elif r < 0.86 and L >= 8 * beat:
+        a.effects.append(Effect("noise_riser", "end", -L * 0.6, L * 0.6, {"level": 0.2}, True))
+    elif r < 0.89:
+        a.effects.append(Effect("autopan", "end", -L * 0.6, L * 0.6, {"beats": 1.0, "depth": 0.8}, True))
+    elif r < 0.92:                                  # the new song comes in as if on a little radio
+        b.effects.append(Effect("telephone", "start", 0.0, min(L * 0.5, 8 * beat), {}, True))
+    elif r < 0.94 and L >= 4 * beat:
+        a.effects.append(Effect("bitcrush", "end", -4 * beat, 4 * beat, {"bits": 5.0, "rate_hz": 5000.0}, True))
 
 
 def _plan_tempos(plan: MixPlan, songs: list[SongAnalysis]) -> list[bool]:

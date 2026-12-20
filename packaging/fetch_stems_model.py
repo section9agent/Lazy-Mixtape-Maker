@@ -12,9 +12,10 @@ models.mkdir(parents=True, exist_ok=True)
 ensure_ffmpeg(str(ROOT / "build" / "stems-bin"))
 from audio_separator.separator import Separator  # noqa: E402
 
-Separator(model_file_dir=str(models), output_dir=str(ROOT / "build")).load_model("htdemucs.yaml")
+for m in ("htdemucs.yaml", "htdemucs_6s.yaml"):          # four stems, and six (guitar and piano apart)
+    Separator(model_file_dir=str(models), output_dir=str(ROOT / "build")).load_model(m)
 print(sorted(os.listdir(models)))
-if not (models / "htdemucs.yaml").exists():
+if not (models / "htdemucs.yaml").exists() or not (models / "htdemucs_6s.yaml").exists():
     sys.exit("model missing")
 
 # All-In-One's eight small models (MIT), kept in Hugging Face's cache layout - without symbolic links, so they

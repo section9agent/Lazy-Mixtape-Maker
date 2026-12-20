@@ -186,9 +186,12 @@ def test_featured_presets_are_visuals(lib):
     first = milkdrop.featured()[0]
     sh = lib.get(first["id"])                                    # sessions can name them even without projectM
     assert sh is not None and sh.is_milk and sh.builtin
-    with pytest.raises(ValueError):
-        lib.remove(sh.id)
     assert (first["id"] in {s.id for s in lib.all()}) == milkdrop.available()
+    if milkdrop.available():                                     # removing a built-in only hides it
+        lib.remove(sh.id)
+        assert first["id"] not in {s.id for s in lib.all()} and lib.get(sh.id) is not None
+        lib.restore_builtins()
+        assert first["id"] in {s.id for s in lib.all()}
 
 
 # ------------------------------------------------------------------ drawing

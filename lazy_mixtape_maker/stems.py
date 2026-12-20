@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -22,6 +23,16 @@ from .visuals import data_dir
 
 STEMS = ("drums", "bass", "vocals", "other")
 MODEL = "htdemucs.yaml"            # Demucs v4, four stems; ~80 MB, downloaded the first time
+MODEL6 = "htdemucs_6s.yaml"        # its six-stem version (guitar and piano apart too); ~55 MB
+
+
+def six_stems() -> bool:
+    """Settings > Split into 6 stems: guitar and piano get stems of their own (the guitar swap needs them)."""
+    return bool(prefs.get("six_stems"))
+
+
+def model() -> str:
+    return MODEL6 if six_stems() else MODEL
 SHIFTS = 1                         # 1 = fastest; 2 is slightly cleaner and takes twice as long
 INSTALL_HINT = ("This copy of the app doesn't include the stem engine. The easiest way to get it is the\n"
                 "\"with stems\" download (LazyMixtapeMaker-...-Stems) from the releases page.\n\n"
@@ -116,31 +127,128 @@ def models_dir() -> Path:
     return d
 
 
+# Each song's stems are in a folder named after it: "Title - A minor - 124 BPM". Which folder is which song is
+# written in its stems.json ("song_id"); folders from before 6.6 are named by the song's id, and are renamed the
+# first time the song's details are known (describe()).
+_labels: dict[str, str] = {}                 # song id -> folder name to use
+_index: dict = {"roots": {}, "meta": {}}       # folder -> (its time stamp, song id -> folder); folder -> stem names
+
+
+def label_for(an) -> str:
+    """The folder name for a song: "{title} - {key} - {tempo}" (made safe for any file system)."""
+    from pathlib import PurePath
+    title = (getattr(an, "title", "") or PurePath(getattr(an, "path", "") or "song").stem or "Song").strip()
+    artist = (getattr(an, "artist", "") or "").strip()
+    name = f"{artist} - {title}" if artist and artist.lower() not in title.lower() else title
+    text = f"{name} - {getattr(an, 'key_name', '') or '?'} - {float(getattr(an, 'bpm', 0) or 0):.0f} BPM"
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", text)
+    text = re.sub(r"\s+", " ", text).strip().rstrip(". ")
+    return text[:120] or "Song"
+
+
+def _scan(root: Path) -> dict[str, Path]:
+    """song id -> its folder, for every finished split in `root`."""
+    import time
+    try:
+        stamp = root.stat().st_mtime_ns
+    except OSError:
+        return {}
+    got = _index["roots"].get(root)
+    if got is not None and got[0] == stamp and time.time() - stamp / 1e9 > 3:
+        return got[1]                  # (a folder changed in the last few seconds is looked at again: some
+                                       # drives, FAT32 ones say, only keep times to the nearest 2 seconds)
+    out: dict[str, Path] = {}
+    for d in root.iterdir():
+        if not d.is_dir() or d.name.endswith(".part"):
+            continue
+        try:
+            meta = json.loads((d / "stems.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out[str(meta.get("song_id") or d.name)] = d
+        _index["meta"][d] = meta.get("stems", [])
+    _index["roots"][root] = (stamp, out)
+    return out
+
+
+def _forget_index():
+    _index.update(roots={}, meta={})
+
+
+def _free_name(root: Path, name: str, song_id: str) -> Path:
+    d, n = root / name, 2
+    while d.exists() and _owner(d) not in (song_id, None):
+        d, n = root / f"{name} ({n})", n + 1
+    return d
+
+
+def _owner(d: Path):
+    try:
+        meta = json.loads((d / "stems.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None if not d.exists() else ""
+    return str(meta.get("song_id") or d.name)
+
+
+def describe(lib: dict) -> int:
+    """Learn the songs' titles, keys and tempos (for naming their stems folders), and rename the current
+    project's folders that are still named by song id. Returns how many were renamed."""
+    for sid, an in (lib or {}).items():
+        _labels[sid] = label_for(an)
+    root = cache_root()
+    if not root.is_dir():
+        return 0
+    n = 0
+    for sid, d in list(_scan(root).items()):
+        want = _labels.get(sid)
+        if not want or d.name == want or not d.name == sid:
+            continue
+        target = _free_name(root, want, sid)
+        try:
+            meta = json.loads((d / "stems.json").read_text(encoding="utf-8"))
+            meta["song_id"] = sid
+            (d / "stems.json").write_text(json.dumps(meta), encoding="utf-8")
+            d.rename(target)
+            n += 1
+        except OSError:                                  # (in use: tried again next time)
+            continue
+    if n:
+        _forget_index()
+    return n
+
+
 def song_dir(song_id: str) -> Path:
     """A song's stems folder: in the current project, or (stems split by versions before 6.2) the old shared
-    folder when only that has them."""
+    folder when only that has them. A song that hasn't been split gets the folder it would be split into."""
     from . import project
-    d = cache_root() / song_id
-    if not (d / "stems.json").exists():
-        old = project.legacy_stems() / song_id
-        if old != d and (old / "stems.json").exists():
+    root = cache_root()
+    d = _scan(root).get(song_id) if root.is_dir() else None
+    if d is not None:
+        return d
+    legacy = project.legacy_stems()
+    if legacy != root and legacy.is_dir():
+        old = _scan(legacy).get(song_id)
+        if old is not None:
             return old
-    return d
+    return root / song_id
 
 
 def cached(song_id: str) -> dict[str, Path] | None:
     """The stems of a song that has already been split, or None."""
     d = song_dir(song_id)
-    try:
-        meta = json.loads((d / "stems.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    out = {s: d / f"{s}.flac" for s in meta.get("stems", [])}
+    names = _index["meta"].get(d)
+    if names is None:
+        try:
+            names = json.loads((d / "stems.json").read_text(encoding="utf-8")).get("stems", [])
+        except (OSError, ValueError):
+            return None
+    out = {s: d / f"{s}.flac" for s in names}
     return out if out and all(p.exists() for p in out.values()) else None
 
 
 def forget(song_id: str) -> None:
     shutil.rmtree(song_dir(song_id), ignore_errors=True)
+    _forget_index()
 
 
 def cache_size() -> int:
@@ -245,21 +353,27 @@ def split(path, song_id: str | None = None, progress=None, cancel=None, force: b
     work.mkdir(parents=True)
     try:
         src = engine_input(path, work, cancel)
-        done = runner(worker_command(py) + [str(src), str(work), str(models_dir()), MODEL, str(shifts)], progress, cancel)
+        done = runner(worker_command(py) + [str(src), str(work), str(models_dir()), model(), str(shifts)], progress, cancel)
         (work / "status.jsonl").unlink(missing_ok=True)
         if src != path:
             src.unlink(missing_ok=True)
         got = sorted(s for s in done.get("stems", {}) if (work / f"{s}.flac").exists())
         if not got:
             raise StemsError("The stem engine produced no stems.")
-        (work / "stems.json").write_text(json.dumps({"stems": got, "model": MODEL, "shifts": shifts, "source": path.name,
-                                                     "seconds": done.get("seconds")}), encoding="utf-8")
+        (work / "stems.json").write_text(json.dumps({"stems": got, "model": model(), "shifts": shifts, "source": path.name,
+                                                     "seconds": done.get("seconds"), "song_id": song_id}),
+                                         encoding="utf-8")
         from . import project
         with project.LOCK:                                    # into whichever project is open now
-            final = cache_root() / song_id
-            final.parent.mkdir(parents=True, exist_ok=True)
+            root = cache_root()
+            root.mkdir(parents=True, exist_ok=True)
+            old = _scan(root).get(song_id)
+            if old is not None:
+                shutil.rmtree(old, ignore_errors=True)
+            final = _free_name(root, _labels.get(song_id) or path.stem or song_id, song_id)
             shutil.rmtree(final, ignore_errors=True)
             shutil.move(str(work), str(final))
+            _forget_index()
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise

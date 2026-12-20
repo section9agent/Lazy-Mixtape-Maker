@@ -84,7 +84,8 @@ def test_curves_are_sane():
         for s in render.STEM_NAMES:
             assert out[s][0] == pytest.approx(1) and out[s][-1] == pytest.approx(0, abs=1e-6)
             assert inn[s][0] == pytest.approx(0, abs=1e-6) and inn[s][-1] == pytest.approx(1)
-            assert np.all(np.diff(out[s]) <= 1e-9) and np.all(np.diff(inn[s]) >= -1e-9)
+            if not (kind == "stem_call_response" and s == "vocals"):      # (the singers take turns)
+                assert np.all(np.diff(out[s]) <= 1e-9) and np.all(np.diff(inn[s]) >= -1e-9)
     for kind in planmod.STEM_TYPES:
         assert kind in render.STEM_KINDS and kind in planmod.TRANSITION_TYPES
 
@@ -128,6 +129,17 @@ def test_new_singer_over_old_music(tmp):
                            (0.6, 0.75, "b", "bass", "on")]),
     ("stem_breakdown", [(0.2, 0.65, "a", "bass", "off"), (0.2, 0.65, "a", "vocals", "on"), (0.2, 0.65, "b", "bass", "off"),
                         (0.2, 0.65, "b", "vocals", "off"), (0.82, 0.97, "b", "bass", "on"), (0.82, 0.97, "a", "vocals", "off")]),
+    ("stem_layers", [(0.1, 0.2, "a", "vocals", "on"), (0.35, 0.45, "b", "bass", "on"), (0.35, 0.45, "a", "bass", "off"),
+                     (0.35, 0.45, "b", "vocals", "off"), (0.97, 1.0, "b", "vocals", "on")]),
+    ("stem_call_response", [(0.05, 0.17, "a", "vocals", "on"), (0.05, 0.17, "b", "vocals", "off"),
+                            (0.23, 0.37, "b", "vocals", "on"), (0.23, 0.37, "a", "vocals", "off"),
+                            (0.43, 0.57, "a", "vocals", "on"), (0.63, 0.77, "b", "vocals", "on"),
+                            (0.85, 0.99, "a", "vocals", "off")]),
+    ("stem_double_drop", [(0.25, 0.45, "a", "bass", "on"), (0.6, 0.75, "b", "bass", "on"), (0.6, 0.75, "a", "bass", "off"),
+                          (0.42, 0.55, "a", "vocals", "off")]),
+    ("stem_strip_build", [(0.2, 0.3, "a", "vocals", "off"), (0.2, 0.3, "a", "bass", "on"), (0.66, 0.8, "b", "bass", "on"),
+                          (0.66, 0.8, "b", "vocals", "off"), (0.66, 0.8, "a", "bass", "off")]),
+    ("stem_beat_swap", [(0.3, 0.45, "a", "bass", "on"), (0.55, 0.7, "b", "bass", "on"), (0.55, 0.7, "a", "bass", "off")]),
     ("stem_acapella_out", [(0.3, 0.45, "a", "vocals", "on"), (0.3, 0.45, "a", "bass", "off"), (0.3, 0.45, "b", "bass", "off"),
                            (0.6, 0.75, "b", "bass", "on"), (0.85, 0.99, "a", "vocals", "off"), (0.9, 0.99, "b", "vocals", "on")]),
 ])
@@ -379,3 +391,40 @@ def test_play_reuses_the_preview_until_the_sound_changes(tmp):
     assert st.preview_path == str(tmp / "mix.wav") and st.audio_rev == rev
     st.dirty = False
     w.close()
+
+
+def _guitarify(tmp):
+    """Songs split into 6 stems: their pilot "vocal" tone is moved to a guitar stem."""
+    for name in ("a", "b"):
+        f = tmp / f"{name}.wav"
+        d = stems.song_dir(file_id(f))
+        vox, sr = sf.read(str(d / "vocals.flac"), always_2d=True)
+        sf.write(str(d / "guitar.flac"), vox, sr)
+        sf.write(str(d / "vocals.flac"), np.zeros_like(vox), sr)
+        sf.write(str(d / "piano.flac"), np.zeros_like(vox), sr)
+        meta = json.loads((d / "stems.json").read_text())
+        meta["stems"] = sorted(meta["stems"] + ["guitar", "piano"])
+        (d / "stems.json").write_text(json.dumps(meta))
+    stems._forget_index()
+
+
+def test_melody_swap_and_guitar_swap(tmp, monkeypatch):
+    # with 4 stems a guitar swap is played as a melody swap (and says so)
+    at, notes, s = mixdown(tmp, "stem_guitar_swap")
+    assert any("6 stems" in n for n in notes)
+    assert at(0.1, 0.3, "a", "bass") > 0.8 and at(0.1, 0.3, "b", "bass") < QUIET_BASS     # the beat waits ...
+    assert at(0.85, 0.95, "b", "bass") > 0.8                                             # ... then swaps
+    # split into 6: the guitars change over first, everything else blends as usual
+    _guitarify(tmp)
+    notes = []
+    mix = render.render_mix(s.plan, s.library, s.paths, notes=notes)
+    assert not notes
+    sl = timeline(s.plan)
+    start, L = sl[1].start, sl[1].overlap_in
+
+    def g(u0, u1, song):
+        f = TONES[song][1]
+        solo = (start - 5 * SR, start - SR) if song == "a" else (start + L + SR, start + L + 5 * SR)
+        return level(mix, f, start + int(u0 * L), start + int(u1 * L)) / level(mix, f, *solo)
+    assert g(0.5, 0.7, "a") < 0.15 and g(0.5, 0.7, "b") > 0.85          # by the middle: the new guitar only
+    assert g(0.0, 0.03, "a") > 0.85                                      # (and the old one was there at the start)

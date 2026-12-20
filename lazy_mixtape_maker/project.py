@@ -137,14 +137,20 @@ def move_to(new_folder, song_ids=None) -> Path:
 
 def adopt_legacy(song_ids, folder) -> int:
     """Copy stems from the old shared folder into a project. Returns how many songs were copied."""
+    from . import stems
     n = 0
     dst = Path(folder) / STEMS
+    old = stems._scan(legacy_stems()) if legacy_stems().is_dir() else {}
+    have = stems._scan(dst) if dst.is_dir() else {}
     for sid in song_ids:
-        src = legacy_stems() / sid
-        if (src / "stems.json").exists() and not (dst / sid / "stems.json").exists():
-            shutil.rmtree(dst / sid, ignore_errors=True)
-            shutil.copytree(src, dst / sid, ignore=shutil.ignore_patterns("*.part"))
+        src = old.get(sid)
+        if src is not None and sid not in have:
+            target = stems._free_name(dst, stems._labels.get(sid) or src.name, sid)
+            shutil.rmtree(target, ignore_errors=True)
+            shutil.copytree(src, target, ignore=shutil.ignore_patterns("*.part"))
             n += 1
+    if n:
+        stems._forget_index()
     return n
 
 

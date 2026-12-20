@@ -26,6 +26,33 @@ class AudioError(RuntimeError):
     pass
 
 
+_SIZES: dict = {}
+
+
+def video_size(path) -> tuple[int, int] | None:
+    """(width, height) a video is shown at: after its rotation (a phone's portrait video is often stored on its
+    side, with a note to turn it). None if it can't be read."""
+    import re
+    key = str(path)
+    if key in _SIZES:
+        return _SIZES[key]
+    try:
+        err = subprocess.run([ffmpeg(), "-hide_banner", "-nostdin", "-i", key], capture_output=True, text=True,
+                             timeout=30, **_no_window()).stderr
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"Stream #\S+.*?Video:.*?(\d{2,5})x(\d{2,5})", err)
+    if not m:
+        _SIZES[key] = None
+        return None
+    w, h = int(m.group(1)), int(m.group(2))
+    rot = re.search(r"rotat\w*\D{0,20}(-?\d+(?:\.\d+)?)", err[m.start():])
+    if rot and abs(abs(float(rot.group(1))) % 180 - 90) < 1:
+        w, h = h, w
+    _SIZES[key] = (w, h)
+    return w, h
+
+
 def _find_binary(name: str) -> str:
     env = os.environ.get(f"LMM_{name.upper()}")
     if env and Path(env).exists():
@@ -156,24 +183,58 @@ def extract_cover(path, out_path) -> bool:
     return subprocess.run(cmd, capture_output=True).returncode == 0 and Path(out_path).exists()
 
 
+WAV_LIMIT = 0xFFFFFFFF          # bytes a plain WAV file can hold
+
+
+def _no_window() -> dict:
+    return {"creationflags": 0x08000000} if sys.platform == "win32" else {}      # (no console window on Windows)
+
+
 def write_audio(path, audio: np.ndarray, sr: int = SR, metadata: dict | None = None) -> None:
     """Write (2, n) float audio. wav = 24-bit, flac = 24-bit (max compression),
     mp3 = 320 kbps CBR."""
     path = Path(path)
     ext = path.suffix.lower()
-    audio = np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0)
-    if ext == ".wav":
-        sf.write(str(path), audio.T, sr, subtype="PCM_24", format="WAV")
-    elif ext == ".flac":
-        sf.write(str(path), audio.T, sr, subtype="PCM_24", format="FLAC", compression_level=1.0)
+    n = audio.shape[1]
+    step = 30 * sr                        # written half a minute at a time: a long mix is never copied whole
+
+    def blocks():
+        for a in range(0, n, step):
+            yield np.clip(np.asarray(audio[:, a:a + step], dtype=np.float32), -1.0, 1.0).T
+    if ext in (".wav", ".flac"):
+        if ext == ".wav":                 # a plain WAV can't be over 4 GB (about 6 3/4 hours at 24-bit): RF64 can
+            fmt = "RF64" if n * audio.shape[0] * 3 + 1024 >= WAV_LIMIT else "WAV"
+            f = sf.SoundFile(str(path), "w", sr, audio.shape[0], subtype="PCM_24", format=fmt)
+        else:
+            f = sf.SoundFile(str(path), "w", sr, audio.shape[0], subtype="PCM_24", format="FLAC",
+                             compression_level=1.0)
+        with f:
+            for b in blocks():
+                f.write(b)
     elif ext == ".mp3":
-        cmd = [ffmpeg(), "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "2",
+        cmd = [ffmpeg(), "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(audio.shape[0]),
                "-i", "-", "-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"]
         for k, v in (metadata or {}).items():
             cmd += ["-metadata", f"{k}={v}"]
         cmd.append(str(path))
-        proc = subprocess.run(cmd, input=audio.T.tobytes(), capture_output=True)
-        if proc.returncode != 0:
-            raise AudioError(f"mp3 encode failed: {proc.stderr.decode(errors='replace')[:400]}")
+        import tempfile
+        with tempfile.TemporaryFile() as err:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err,
+                                    **_no_window())
+            broken = False
+            try:
+                for b in blocks():
+                    proc.stdin.write(np.ascontiguousarray(b).tobytes())
+            except (BrokenPipeError, OSError):
+                broken = True
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            code = proc.wait()
+            if code != 0 or broken:
+                err.seek(0)
+                raise AudioError(f"mp3 encode failed: {err.read().decode(errors='replace')[:400]}")
     else:
         raise AudioError(f"Unsupported output format '{ext}'. Use .wav, .mp3 or .flac.")

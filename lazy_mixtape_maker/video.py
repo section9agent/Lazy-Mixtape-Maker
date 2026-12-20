@@ -17,7 +17,7 @@ from .analysis import SongAnalysis
 from .audio_io import SR
 from .plan import MixPlan, timeline
 from .transitions import KIND as _KIND, GL_ID, GLSL as _TRANS_GLSL, TransitionParams, ease as _ease, resolve as _resolve_transition
-from .visuals import BUILTIN, Shader, ShaderError, ShaderLibrary, VERTEX, compile_program, make_context
+from .visuals import BUILTIN, Shader, ShaderError, ShaderLibrary, VERTEX, compile_program, make_context, sampler_type
 
 MODES = ("auto", "random", "per_song", "single")
 MODE_LABELS = {
@@ -241,13 +241,27 @@ def make_card(artist: str, title: str, cover_path: str | None, frame_h: int, max
 
 
 # -------------------------------------------------------------------- audio -> texture
+class _Mono:
+    """The mix in mono, worked out a slice at a time as it's asked for (a long mix, from the disk, is never
+    loaded whole)."""
+
+    def __init__(self, mix: np.ndarray):
+        self.mix = mix
+
+    def __len__(self):
+        return self.mix.shape[1]
+
+    def __getitem__(self, s):
+        return np.asarray(self.mix[:, s], dtype=np.float32).mean(axis=0)
+
+
 class AudioTexture:
     """Shadertoy's music input: a 512x2 texture, row 0 = spectrum, row 1 = waveform."""
 
     def __init__(self, mix: np.ndarray | None, sr: int = SR):
         self.sr = sr
         self.N = 1024 if sr <= 24000 else 2048        # 512 bins spanning 0 .. ~11 kHz either way
-        self.mono = None if mix is None else np.ascontiguousarray(mix.mean(axis=0), dtype=np.float32)
+        self.mono = None if mix is None else _Mono(mix)
         self.win = np.hanning(self.N).astype(np.float32)
         self.prev = np.zeros(512, dtype=np.float32)
 
@@ -299,6 +313,22 @@ def audio_features(a: "AudioTexture", t: float) -> tuple[float, float]:
 KIND_RHYTHM = {k for k, v in _KIND.items() if v == "rhythm"}
 
 
+def fit_filter(path, w: int, h: int, fps: int) -> str:
+    """ffmpeg filter that fits a video to w x h. A landscape video fills the frame (cropped a little if need be).
+    A portrait (or square) one is shown whole, in the middle, over a zoomed-in, blurred copy of itself that
+    fills the rest of the frame, as phones and TV news show them."""
+    size = audio_io.video_size(path)
+    if size is None or size[0] / max(1, size[1]) >= 1.2 * min(1.0, w / max(1, h)) or w <= h:
+        return f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+    bw, bh = max(2, w // 4 // 2 * 2), max(2, h // 4 // 2 * 2)       # (the blur is done small: quick, and softer)
+    r = max(2, min(bw, bh) // 10)
+    return (f"fps={fps},split[a][b];"
+            f"[a]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},boxblur={r}:3,"
+            f"scale={w}:{h},eq=brightness=-0.08:saturation=0.85[bg];"
+            f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2")
+
+
 class VideoSource:
     """Plays a video file as frames of a given size (cover-fit, so it fills the picture), sequentially through
     one ffmpeg process. Asking for an earlier time, or a much later one, restarts it there."""
@@ -333,8 +363,7 @@ class VideoSource:
         ss = (at % self.duration) if looping else max(0.0, at)
         cmd = [audio_io.ffmpeg(), "-v", "error", "-nostdin"] + (["-stream_loop", "-1"] if looping else []) + [
                "-ss", f"{ss:.3f}", "-i", self.path, "-an",
-               "-vf", f"fps={self.FPS},scale={self.w}:{self.h}:force_original_aspect_ratio=increase,"
-                      f"crop={self.w}:{self.h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+               "-vf", fit_filter(self.path, self.w, self.h, self.FPS), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * 12)
         self.t_cur, self.eof = (at if looping else max(0.0, at)) - 1.0 / self.FPS, False
         self._advance(1)
@@ -420,10 +449,18 @@ def _decode_clip(path, seconds: float = 12.0, fps: int = 12, size=(320, 180)):
     return [np.ascontiguousarray(a[::-1]) for a in arr], fps, (w, h)
 
 
+VOLUME_SIZE = 64          # a Volume pass's 3D texture: 64 x 64 x 64
+CUBE_SIZE = 256           # each face of a Cube pass's cubemap
+
+
 class _ShaderInstance:
     """One shader ready to draw: every pass compiled, buffer textures allocated.
     Buffers keep their contents between frames (feedback effects) and are cleared
-    whenever the shader's clock jumps back, i.e. when its song starts again."""
+    whenever the shader's clock jumps back, i.e. when its song starts again.
+
+    As on Shadertoy: Buffer A-D are full-frame float textures; a Volume pass fills a 3D texture (drawn a slice at
+    a time); a Cube pass fills a cubemap (a face at a time). Each input is read with the filter and wrap it was
+    set to on Shadertoy (nearest / linear / mipmap, clamp / repeat)."""
 
     def __init__(self, r: "GLRenderer", shader: Shader):
         self.r, self.shader = r, shader
@@ -433,25 +470,53 @@ class _ShaderInstance:
         for p in raw:
             if p.get("type") == "common":
                 continue
-            prog = compile_program(r.ctx, p["code"], buffer=p["type"] == "buffer", common=common)
+            kind = p.get("type", "image")
+            prog = compile_program(r.ctx, p["code"], buffer=kind == "buffer", common=common,
+                                   inputs=p.get("inputs"), kind=kind)
             vao = r.ctx.vertex_array(prog, [(r.vbo, "2f", "p")])
             for i in range(4):
                 _set(prog, f"iChannel{i}", i)
-            _set(prog, "iResolution", (float(r.w), float(r.h), 1.0))
+            res = {"volume": (float(VOLUME_SIZE),) * 3, "cubemap": (float(CUBE_SIZE), float(CUBE_SIZE), 1.0)}
+            _set(prog, "iResolution", res.get(kind, (float(r.w), float(r.h), 1.0)))
             _set(prog, "iSampleRate", float(SR))
-            self.passes.append({"name": p.get("name", "Image"), "type": p["type"], "prog": prog, "vao": vao,
-                                "inputs": p.get("inputs")})
+            _set(prog, "iFrameRate", float(r.fps))
+            self.passes.append({"name": p.get("name", "Image"), "type": kind, "prog": prog, "vao": vao,
+                                "inputs": p.get("inputs"), "samplers": p.get("samplers") or {}})
+        mip = {k for p in self.passes for ch, k in (p["inputs"] or {}).items()
+               if (p["samplers"].get(ch) or {}).get("filter") == "mipmap"}
         self.buf: dict[str, dict] = {}
         for p in self.passes:
+            letter = p["name"][-1].upper()
             if p["type"] == "buffer":
-                letter = p["name"][-1].upper()
                 texs = []
                 for _ in range(2):
                     tex = r.ctx.texture((r.w, r.h), 4, dtype="f4")
                     tex.filter = (r.mgl.LINEAR, r.mgl.LINEAR)
                     tex.repeat_x = tex.repeat_y = False
                     texs.append((tex, r.ctx.framebuffer(color_attachments=[tex])))
-                self.buf[letter] = {"t": texs, "cur": 0}
+                self.buf[f"buffer:{letter}"] = {"t": texs, "cur": 0, "mip": f"buffer:{letter}" in mip}
+            elif p["type"] == "volume":
+                n = VOLUME_SIZE
+                tgt = r.ctx.texture((n, n * n), 4, dtype="f4")
+                vols = []
+                for _ in range(2):
+                    v = r.ctx.texture3d((n, n, n), 4, dtype="f4")
+                    v.filter = (r.mgl.LINEAR, r.mgl.LINEAR)
+                    vols.append((v, None))
+                self.buf[f"volume:{letter}"] = {"t": vols, "cur": 0, "target": tgt,
+                                                "fbo": r.ctx.framebuffer(color_attachments=[tgt]),
+                                                "pbo": r.ctx.buffer(reserve=n * n * n * 16)}
+            elif p["type"] == "cubemap":
+                n = CUBE_SIZE
+                tgt = r.ctx.texture((n, n * 6), 4, dtype="f4")
+                cubes = []
+                for _ in range(2):
+                    c = r.ctx.texture_cube((n, n), 4, dtype="f4")
+                    c.filter = (r.mgl.LINEAR, r.mgl.LINEAR)
+                    cubes.append((c, None))
+                self.buf[f"cube:{letter}"] = {"t": cubes, "cur": 0, "target": tgt,
+                                              "fbo": r.ctx.framebuffer(color_attachments=[tgt]),
+                                              "pbo": [r.ctx.buffer(reserve=n * n * 16) for _ in range(6)]}
         self.frame = 0
         self.last_t = -1.0
 
@@ -459,8 +524,14 @@ class _ShaderInstance:
         self.frame = 0
         for b in self.buf.values():
             for tex, fbo in b["t"]:
-                fbo.use()
-                fbo.clear(0.0, 0.0, 0.0, 0.0)
+                if fbo is not None:
+                    fbo.use()
+                    fbo.clear(0.0, 0.0, 0.0, 0.0)
+                elif len(tex.size) > 2:              # a volume
+                    tex.write(bytes(tex.size[0] * tex.size[1] * tex.size[2] * 16))
+                else:                                # a cubemap
+                    for f in range(6):
+                        tex.write(f, bytes(tex.size[0] * tex.size[1] * 16))
             b["cur"] = 0
 
     def _bind(self, p, t=0.0):
@@ -471,20 +542,34 @@ class _ShaderInstance:
             kind = None if inputs is None else inputs.get(str(ch))
             if inputs is None:
                 kind = "audio" if ch == 0 else "noise"
+            smp = (p["samplers"].get(str(ch)) or {}) if inputs is not None else {}
+            want = sampler_type(kind)
             tex = None
-            if kind and kind.startswith("buffer:"):
-                b = self.buf.get(kind.split(":")[1])
+            if kind and kind.split(":")[0] in ("buffer", "volume", "cube"):
+                b = self.buf.get(kind)
                 tex = b["t"][b["cur"]][0] if b else None
             elif kind == "audio":
                 tex = r.audio_tex
             elif kind == "keyboard":
                 tex = r.key_tex
             elif kind and kind.startswith(("texture:", "video:")):
-                tex = r.media(kind, t)
-            if tex is None:
-                tex = r.noise_tex if kind else r.blank
-            tex.use(ch)
-            sizes.append((float(tex.size[0]), float(tex.size[1]), 1.0))
+                tex = r.media(kind, t, flip=smp.get("vflip", True))
+            elif kind and kind.startswith("volnoise:"):
+                tex = r.volume_noise(kind[9:])
+            elif kind and kind.startswith("cubetex:"):
+                tex = r.cube_texture(kind[8:])
+            if tex is None:                          # (a stand-in of the right kind)
+                tex = {"sampler3D": r.volume_noise("rgba"), "samplerCube": r.cube_texture("")}.get(
+                    want, r.noise_tex if kind else r.blank)
+            filt, wrap = smp.get("filter") or "", smp.get("wrap") or ""
+            if kind and kind.startswith(("texture:", "video:")):
+                filt, wrap = filt or "mipmap", wrap or "repeat"
+            sampler = r.sampler(filt or "linear", wrap or ("repeat" if tex in (r.noise_tex,) else "clamp"),
+                                mip_ok=getattr(tex, "_lmm_mips", False))
+            sampler.texture = tex
+            sampler.use(ch)
+            sz = tex.size
+            sizes.append((float(sz[0]), float(sz[1]), float(sz[2]) if len(sz) > 2 else 1.0))
         return sizes
 
     def _uniforms(self, p, t):
@@ -507,24 +592,65 @@ class _ShaderInstance:
         if t < self.last_t - 1e-6:
             self.reset()
         self.last_t = t
-        for p in self.passes:
-            if p["type"] != "buffer":
-                continue
-            b = self.buf[p["name"][-1].upper()]
-            w_idx = 1 - b["cur"]
-            fbo = b["t"][w_idx][1]
+        try:
+            for p in self.passes:
+                if p["type"] == "buffer":
+                    b = self.buf[f"buffer:{p['name'][-1].upper()}"]
+                    w_idx = 1 - b["cur"]
+                    tex, fbo = b["t"][w_idx]
+                    fbo.use()
+                    r.ctx.viewport = (0, 0, r.w, r.h)
+                    self._uniforms(p, t)
+                    p["vao"].render(r.mgl.TRIANGLE_STRIP)
+                    if b["mip"]:
+                        tex.build_mipmaps()
+                        tex._lmm_mips = True
+                    b["cur"] = w_idx
+                elif p["type"] == "volume":
+                    self._draw_volume(p, t)
+                elif p["type"] == "cubemap":
+                    self._draw_cube(p, t)
+            img = next(p for p in reversed(self.passes) if p["type"] == "image")
+            tex, fbo = r.scene[slot]
             fbo.use()
             r.ctx.viewport = (0, 0, r.w, r.h)
-            self._uniforms(p, t)
-            p["vao"].render(r.mgl.TRIANGLE_STRIP)
-            b["cur"] = w_idx
-        img = next(p for p in reversed(self.passes) if p["type"] == "image")
-        tex, fbo = r.scene[slot]
-        fbo.use()
-        r.ctx.viewport = (0, 0, r.w, r.h)
-        self._uniforms(img, t)
-        img["vao"].render(r.mgl.TRIANGLE_STRIP)
+            self._uniforms(img, t)
+            img["vao"].render(r.mgl.TRIANGLE_STRIP)
+        finally:
+            r.ctx.clear_samplers(0, 4)              # (the samplers would otherwise apply to the next drawing too)
         self.frame += 1
+
+    def _draw_volume(self, p, t):
+        r, n = self.r, VOLUME_SIZE
+        b = self.buf[f"volume:{p['name'][-1].upper()}"]
+        b["fbo"].use()
+        self._uniforms(p, t)
+        for z in range(n):                           # one slice at a time, stacked in the tall target
+            r.ctx.viewport = (0, z * n, n, n)
+            _set(p["prog"], "_lmm_vz", float(z))
+            _set(p["prog"], "_lmm_vy", float(z * n))
+            p["vao"].render(r.mgl.TRIANGLE_STRIP)
+        w_idx = 1 - b["cur"]
+        b["fbo"].read_into(b["pbo"], components=4, dtype="f4")
+        b["t"][w_idx][0].write(b["pbo"])
+        b["cur"] = w_idx
+
+    def _draw_cube(self, p, t):
+        r, n = self.r, CUBE_SIZE
+        b = self.buf[f"cube:{p['name'][-1].upper()}"]
+        b["fbo"].use()
+        self._uniforms(p, t)
+        for f in range(6):
+            r.ctx.viewport = (0, f * n, n, n)
+            _set(p["prog"], "_lmm_face", f)
+            _set(p["prog"], "_lmm_fy", float(f * n))
+            p["vao"].render(r.mgl.TRIANGLE_STRIP)
+        w_idx = 1 - b["cur"]
+        cube = b["t"][w_idx][0]
+        for f in range(6):
+            b["fbo"].read_into(b["pbo"][f], viewport=(0, f * n, n, n), components=4, dtype="f4")
+            cube.write(f, b["pbo"][f])
+        b["cur"] = w_idx
 
 
 class GLRenderer:
@@ -555,6 +681,10 @@ class GLRenderer:
         self.comp_vao = self.ctx.vertex_array(self.comp, [(self.vbo, "2f", "p")])
         self.blank = self.ctx.texture((1, 1), 4, bytes(4))
         self.key_tex = self.ctx.texture((256, 3), 1, bytes(256 * 3))
+        self.key_tex.filter = (moderngl.NEAREST, moderngl.NEAREST)
+        self._samplers: dict = {}
+        self._vnoise: dict = {}
+        self._cubes: dict = {}
         self.programs: dict[str, tuple] = {}
         self._media: dict = {}
         self.videos: dict[tuple, VideoSource] = {}
@@ -630,12 +760,78 @@ class GLRenderer:
         return True
 
     # -- textures and video clips a shader uses
-    def media(self, kind: str, t: float):
-        """GL texture for a "texture:<file>" / "video:<file>" input (None if the file is missing)."""
-        got = self._media.get(kind)
+    def sampler(self, filt: str, wrap: str, mip_ok: bool = False):
+        """A sampler object (how a texture is read), as Shadertoy's input settings say."""
+        key = (filt, wrap, mip_ok)
+        s = self._samplers.get(key)
+        if s is None:
+            m = self.mgl
+            f = {"nearest": (m.NEAREST, m.NEAREST),
+                 "mipmap": (m.LINEAR_MIPMAP_LINEAR, m.LINEAR) if mip_ok else (m.LINEAR, m.LINEAR)}.get(
+                filt, (m.LINEAR, m.LINEAR))
+            rep = wrap == "repeat"
+            s = self._samplers[key] = self.ctx.sampler(repeat_x=rep, repeat_y=rep, repeat_z=rep, filter=f)
+        return s
+
+    def volume_noise(self, which: str = "rgba"):
+        """Shadertoy's 3D noise textures (32 x 32 x 32 random values; grey = one channel)."""
+        tex = self._vnoise.get(which)
+        if tex is None:
+            rng = np.random.default_rng(3 if which == "grey" else 4)
+            c = 1 if which == "grey" else 4
+            data = rng.integers(0, 256, (32, 32, 32, c), dtype=np.uint8)
+            tex = self._vnoise[which] = self.ctx.texture3d((32, 32, 32), c, data.tobytes())
+            tex.build_mipmaps()
+            tex._lmm_mips = True
+        return tex
+
+    def cube_texture(self, name: str):
+        """A cubemap texture: its six face pictures (name, name_1 ... name_5, as Shadertoy names them) if
+        they're in the library, else a plain sky so the shader still has something to reflect."""
+        tex = self._cubes.get(name)
+        if tex is not None:
+            return tex
+        from PIL import Image
+
+        from .visuals import media_path
+        faces = None
+        if name:
+            stem, dot, ext = name.rpartition(".")
+            paths = [media_path(name)] + [media_path(f"{stem}_{i}.{ext}") for i in range(1, 6)]
+            if all(paths):
+                imgs = [Image.open(q).convert("RGBA") for q in paths]
+                size = min(min(i.size) for i in imgs + [Image.new("RGBA", (1024, 1024))])
+                faces = [i.resize((size, size)).tobytes() for i in imgs]
+        if faces is None:
+            size = 64
+            u = (np.arange(size) + 0.5) / size * 2 - 1
+            sc, tc = np.meshgrid(u, u)
+            one = np.ones_like(sc)
+            dirs = [(one, -tc, -sc), (-one, -tc, sc), (sc, one, tc), (sc, -one, -tc), (sc, -tc, one), (-sc, -tc, -one)]
+            faces = []
+            for x, y, z in dirs:
+                y = y / np.sqrt(x * x + y * y + z * z)
+                sky = np.clip(np.stack([0.55 + 0.25 * y, 0.65 + 0.25 * y, 0.8 + 0.2 * y], -1), 0, 1)
+                ground = np.stack([0.25 + 0 * y, 0.22 + 0 * y, 0.2 + 0 * y], -1)
+                col = np.where((y < 0)[..., None], ground, sky)
+                rgba = np.concatenate([col, np.ones_like(col[..., :1])], -1)
+                faces.append((rgba * 255).astype(np.uint8).tobytes())
+        tex = self.ctx.texture_cube((size, size), 4)
+        for f, data in enumerate(faces):
+            tex.write(f, data)
+        tex.build_mipmaps()
+        tex._lmm_mips = True
+        self._cubes[name] = tex
+        return tex
+
+    def media(self, kind: str, t: float, flip: bool = True):
+        """GL texture for a "texture:<file>" / "video:<file>" input (None if the file is missing). flip: as
+        Shadertoy's "vflip" (on by default: the picture's top row at the top)."""
+        key = kind if flip else kind + "|noflip"
+        got = self._media.get(key)
         if got is None:
-            got = self._load_media(kind)
-            self._media[kind] = got
+            got = self._load_media(kind, flip)
+            self._media[key] = got
         if got is False:
             return None
         if got["frames"] is not None:
@@ -646,7 +842,7 @@ class GLRenderer:
                 got["cur"] = i
         return got["tex"]
 
-    def _load_media(self, kind: str):
+    def _load_media(self, kind: str, flip: bool = True):
         from .visuals import kind_media, media_path
         kind_, name = kind_media(kind)
         path = media_path(name)
@@ -658,9 +854,11 @@ class GLRenderer:
                 from PIL import Image
                 img = Image.open(path).convert("RGBA")
                 img.thumbnail((1024, 1024))
-                img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                if flip:
+                    img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
                 tex = self.ctx.texture(img.size, 4, img.tobytes())
                 tex.build_mipmaps()
+                tex._lmm_mips = True
                 tex.filter = (self.mgl.LINEAR_MIPMAP_LINEAR, self.mgl.LINEAR)
                 tex.repeat_x = tex.repeat_y = True
                 return {"tex": tex, "frames": None, "fps": 0, "cur": -1}
@@ -999,13 +1197,17 @@ def render_video(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, s
                  vs: VideoSettings | None = None, shaders: ShaderLibrary | None = None,
                  audio: np.ndarray | None = None, progress=None, cancel=None, extra: dict | None = None) -> dict:
     """Render the whole mix to an mp4 (`extra` = the session's extra, which holds the covers you chose). `audio` is the already rendered mix (else it is rendered here)."""
-    from .render import render_mix
+    from .render import ScratchMix, render_mix
 
     vs = vs or VideoSettings()
     shaders = shaders or ShaderLibrary()
     say = progress or (lambda msg, frac: None)
     if audio is None:
-        audio = render_mix(plan, lib, paths, progress=lambda m, f: say(m, 0.3 * f))
+        with ScratchMix(Path(out_path).parent) as scratch:     # (a long mix is built on the disk, not in memory)
+            audio = render_mix(plan, lib, paths, progress=lambda m, f: say(m, 0.3 * f), scratch=scratch)
+            res = render_video(plan, lib, paths, out_path, vs, shaders, audio, progress, cancel, extra)
+            del audio
+            return res
     if cancel and cancel():
         raise Cancelled("Cancelled")
     seconds = audio.shape[1] / SR

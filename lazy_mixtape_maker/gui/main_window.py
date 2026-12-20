@@ -6,7 +6,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-import soundfile as sf
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
@@ -18,7 +17,7 @@ from ..audio_io import SR
 from .. import songinfo
 from ..playlist import expand_inputs
 from ..engine import PREVIEW_SCOPES, analyze_library, export_both, export_session, preview_window
-from ..render import MissingSongsError, render_mix
+from ..render import MissingSongsError
 from ..video import render_video
 from ..visuals import ShaderLibrary, make_context
 from . import theme
@@ -88,11 +87,11 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.task: Worker | None = None
         self.progress: QProgressDialog | None = None
         self.tmp = Path(tempfile.mkdtemp(prefix="lmm_preview_"))
-        self._preview_n = 0
-        self._pv_cache: dict = {}        # short previews already made: (scope, t0, t1, audio rev) -> file
+        from ..live import ChunkCache
+        self.live_cache = ChunkCache()     # mix pieces already rendered for playback (by what's heard in them)
+        self._snap = None                  # (audio rev, live.Snapshot)
         self._player = None
-        self._preview_is_full = False      # what's loaded plays in step with the timeline
-        self._pv = None                    # the loaded preview: {"scope", "t0", "t1", "rev", "path"}
+        self._pv = None                    # what's playing: {"scope", "t0", "t1", "rev"}
         self.setAcceptDrops(True)
         self.resize(1360, 860)
         self._build_ui()
@@ -104,6 +103,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         s.changed.connect(self._on_changed)
         s.selection.connect(self._on_selection)
         s.library_changed.connect(self._on_changed)
+        s.library_changed.connect(self._name_stems)
         s.title_changed.connect(self._update_title)
         self._on_changed()
         self._update_title()
@@ -232,6 +232,8 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.a_refresh = act("Refresh AI suggestions", self.refresh_ai, None, "Re-pick everything you haven't changed by hand")
         self.a_beats = act("Beat mapper…", self.beat_mapper, "Ctrl+B",
                            "Give the selected song an exact tempo and beat grid by lining up four markers with its beats")
+        self.a_avoid = act("Never use…", self.open_avoid, None,
+                           "Transitions and effects the app should never use when it makes a mix")
         self.a_deep = act("Deep analysis (All-In-One)…", self.open_deep, None,
                           "Compare the app's analysis of each song with All-In-One's (tempo, downbeats, song parts) "
                           "and choose which the mix uses")
@@ -266,6 +268,12 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.a_copy_songs.setChecked(prefs.copy_songs())
         self.a_copy_songs.setToolTip("On by default: saving a mix copies its songs into the project's songs folder, "
                                      "so the project has everything it needs.")
+        self.a_six = act("Split into 6 stems (guitar and piano apart)", lambda on: prefs.set("six_stems", bool(on)))
+        self.a_six.setCheckable(True)
+        self.a_six.setChecked(bool(prefs.get("six_stems")))
+        self.a_six.setToolTip("Off: songs split into 4 stems (drums, bass, vocals, everything else). On: 6, with the "
+                              "guitar and the piano on stems of their own, for the guitar swap. Songs split before are "
+                              "split again when a guitar swap needs them.")
         self.a_clear_old = act("Clear the old stem cache…", self.clear_old_stems)
         self.a_clear_old.setToolTip("Delete the stems earlier versions kept in one shared folder.")
         self.a_update = act("Check for updates…", lambda: self.check_updates(True))
@@ -281,7 +289,8 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         for a in (self.a_undo, self.a_redo, None, self.a_info, self.a_del):
             e.addAction(a) if a else e.addSeparator()
         mx = m.addMenu("&Mix")
-        for a in (self.a_gen, self.a_newmix, self.a_settings, self.a_refresh, self.a_beats, self.a_stems, self.a_deep, None,
+        for a in (self.a_gen, self.a_newmix, self.a_settings, self.a_avoid, self.a_refresh, self.a_beats, self.a_stems,
+                  self.a_deep, None,
                   self.a_play, self.a_stop):
             mx.addAction(a) if a else mx.addSeparator()
         tm = m.addMenu("&Tools")
@@ -291,6 +300,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         sm = m.addMenu("&Settings")
         sm.addAction(self.a_overlay)
         sm.addAction(self.a_copy_songs)
+        sm.addAction(self.a_six)
         sm.addSeparator()
         sm.addAction(self.a_clear_old)
         hm = m.addMenu("&Help")
@@ -320,18 +330,32 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
     def _on_tick(self):
         p = self._player
         playing = p.playing
-        if self._preview_is_full and (playing or p.ended):
+        src = p._src
+        if src is not None and self._pv:
+            if src.error:
+                err, src.error = src.error, ""
+                p.pause()
+                self._update_actions()
+                QMessageBox.warning(self, APP, f"Couldn't play the mix:\n{err}")
+                return
+            if src.notes and not self._pv.get("noted"):
+                self._pv["noted"] = True
+                notes = src.notes
+                self.statusBar().showMessage(notes[0] if len(notes) == 1 else
+                                             f"{len(notes)} things need songs split into stems first (Mix > Split "
+                                             "songs into stems): until then they play as normal.", 12000)
+        if self._pv and (playing or p.ended):
             t = self._pv_offset() + p.position()
             self.timeline.set_playhead(t)
-            self.time_label.setText(fmt_time(t))
+            self.time_label.setText(fmt_time(t) + ("  (rendering…)" if p.waiting else ""))
             if playing:
                 self.scroll.ensureVisible(int(t * self.timeline.pps + 20), 10, 120, 0)
         if p.ended:
             p.ended = False
-            if self._preview_is_full:
-                t = self._pv_offset()                       # back to where the preview starts, ready to play it again
+            if self._pv:
+                t = self._pv_offset() if self._pv["scope"] != "mix" else 0.0   # back to where it starts
                 if self._player.loaded:
-                    self._player.seek(0.0)
+                    self._player.seek(t - self._pv_offset())
                 self.timeline.set_playhead(t)
                 self.time_label.setText(fmt_time(t))
         if playing != self._was_playing:
@@ -341,16 +365,15 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
     def _seek(self, t: float):
         self.timeline.set_playhead(t)
         self.time_label.setText(fmt_time(t))
-        if not (self._preview_is_full and self._player.loaded and self._pv):
+        if not (self._player.loaded and self._pv):
             return
         pv = self._pv
-        if pv["t0"] <= t <= pv["t1"]:
+        if pv["t0"] <= t <= pv["t1"] and self._pv_valid(pv["scope"]):
             self._player.seek(t - pv["t0"])
-        elif pv["scope"] != "mix":                  # outside the short preview: the next Play makes the one for here
+        elif pv["scope"] != "mix" or not self._pv_valid("mix"):   # elsewhere, or the mix changed: start afresh
             was = self._playing()
             self._player.pause()
             self._pv = None
-            self._preview_is_full = False
             self._update_actions()
             if was:
                 self.toggle_play()
@@ -360,67 +383,62 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
 
     def _pv_valid(self, scope: str) -> bool:
         pv = self._pv
-        return bool(pv and pv["scope"] == scope and pv["rev"] == self.state.audio_rev and Path(pv["path"]).exists()
-                    and self._player.loaded)
+        return bool(pv and pv["scope"] == scope and pv["rev"] == self.state.audio_rev and self._player.loaded)
 
     def _scope_changed(self, _):
         self.settings.setValue("preview_scope", self.scope.currentData())
         if self._pv and self._pv["scope"] != self.scope.currentData():
             was = self._playing()
             self._player.pause()
+            self._pv = None
             self._update_actions()
             if was:
                 self.toggle_play()
 
-    def _start_audio(self, path, full: bool, at: float = 0.0):
-        self._preview_is_full = full
+    def _name_stems(self):
+        """Stems folders are named after their songs ("Title - key - tempo"): tell the stems store the songs."""
+        from .. import stems
         try:
-            ok = self._player.load(path, at) and self._player.play()
+            stems.describe(self.state.lib)
+        except Exception:  # noqa: BLE001 - only naming; never in the way
+            pass
+
+    def open_avoid(self):
+        from .avoid_dialog import AvoidDialog
+        AvoidDialog(self).exec()
+
+    def live_snapshot(self):
+        """The mix as it sounds now, for live playback (made again only after a change you'd hear)."""
+        from ..live import Snapshot
+        st = self.state
+        if self._snap is None or self._snap[0] != st.audio_rev:
+            self._snap = (st.audio_rev, Snapshot(st.plan, st.lib, st.paths))
+        return self._snap[1]
+
+    def _play_live(self, scope: str, lo: float, hi: float, start: float):
+        from ..live import LiveSource
+        snap = self.live_snapshot()
+        src = LiveSource(snap, self.live_cache, start, hi, lo=lo)
+        self._pv = {"scope": scope, "t0": lo, "t1": hi, "rev": self.state.audio_rev}
+        try:
+            ok = self._player.load_live(src) and self._player.play()
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, APP, f"Couldn't play the preview:\n{e}")
+            QMessageBox.warning(self, APP, f"Couldn't play the mix:\n{e}")
             return
         if not ok:
-            QMessageBox.information(self, APP, "The preview was made, but this computer has no audio output "
-                                               f"available for playback.\n\n{self._player.error}\n\nExporting still works.")
-
-    def _render_preview(self, plan, full: bool, then_at: float = 0.0, window=None, scope: str = "mix"):
-        if self._missing_check():
-            return
-        lib, paths = self.state.lib, self.state.paths
-        self._preview_n += 1
-        out = self.tmp / f"preview_{self._preview_n}.wav"
-        rev = self.state.audio_rev
-        key = self.state.audio_key()
-        notes: list = []
-
-        def job(cb, cancel):
-            audio = render_mix(plan, lib, paths, progress=lambda m, f: cb(m, f * 0.95), notes=notes, window=window)
-            sf.write(str(out), audio.T, SR, subtype="PCM_16")
-            return str(out)
-
-        def done(path):
-            if full and window is None and self.state.audio_key() == key:   # (still how the mix sounds)
-                self.state.preview_path = path
-            if full:
-                t0, t1 = window if window else (0.0, 1e12)
-                self._pv = {"scope": scope, "t0": t0, "t1": t1, "rev": rev, "path": path}
-                if window is not None:
-                    self._remember_pv((scope, round(t0, 3), round(t1, 3), rev), path)
-            self._start_audio(path, full, then_at)
-            if notes:
-                self.statusBar().showMessage(notes[0] if len(notes) == 1 else
-                                             f"{len(notes)} things need songs split into stems first (Mix > Split "
-                                             "songs into stems): until then they play as normal.", 12000)
-
-        what = {"transition": "Rendering the transition…", "four": "Rendering 4 songs…"}.get(scope, "Rendering preview…")
-        self.run_task(what, job, done)
+            QMessageBox.information(self, APP, "This computer has no audio output available for playback.\n\n"
+                                               f"{self._player.error}\n\nExporting still works.")
+        self._update_actions()
 
     def split_stems(self, song_ids=None):
         """Split songs into stems with the optional engine (all songs of the mix when none are named)."""
         from .. import stems
         st = self.state
         ids = list(dict.fromkeys(song_ids if song_ids is not None else [t.song_id for t in st.plan.tracks]))
-        todo = [s for s in ids if s in st.paths and not stems.cached(s)]
+        def needs(s):                                  # (6 stems wanted: a 4-stem split is done again)
+            got = stems.cached(s)
+            return not got or (stems.six_stems() and "guitar" not in got)
+        todo = [s for s in ids if s in st.paths and needs(s)]
         if not ids:
             return
         if not todo:
@@ -443,7 +461,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
                 name = lib[sid].title or Path(paths[sid]).name
                 cb(f"Splitting {name} ({i + 1}/{len(todo)})…", i / len(todo))
                 try:
-                    stems.split(paths[sid], sid, cancel=cancel,
+                    stems.split(paths[sid], sid, cancel=cancel, force=bool(stems.cached(sid)),
                                 progress=lambda f, i=i, name=name: cb(f"Splitting {name} ({i + 1}/{len(todo)})…", (i + f) / len(todo)))
                     stems.lag(sid, paths[sid])
                 except stems.StemsError as e:
@@ -461,57 +479,37 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.run_task("Splitting into stems…", job, done)
 
     def toggle_play(self):
+        """Play: the mix is rendered as it plays, a few seconds ahead, so it starts in about a second."""
         if not self.state.plan.tracks:
             return
-        if self._playing() and self._preview_is_full:
+        if self._playing():
             self._player.pause()
             self._update_actions()
+            return
+        if self._missing_check():
             return
         scope = self.scope.currentData() or "mix"
         at = self.timeline.playhead
         if len(self.state.plan.tracks) < 2:
             scope = "mix"
-        if self._preview_is_full and self._pv_valid(scope) and self._pv["t0"] <= at <= self._pv["t1"]:
+        if self._pv_valid(scope) and self._pv["t0"] <= at <= self._pv["t1"]:
             self._player.seek(at - self._pv["t0"])           # what's loaded already covers the playhead
             self._player.play()
             self._update_actions()
             return
         if scope == "mix":
-            path = self.state.preview_path
-            if path and Path(path).exists():                    # made earlier and still current: just load it
-                self._pv = {"scope": "mix", "t0": 0.0, "t1": 1e12, "rev": self.state.audio_rev, "path": path}
-                self._start_audio(path, True, at)
-                self._update_actions()
-                return
-            self._render_preview(self.state.plan, True, at, scope="mix")
+            self._play_live("mix", 0.0, self.live_snapshot().total, at)
             return
-        win = preview_window(self.state.plan, scope, at)
-        self.timeline.set_playhead(win[0])
-        self.time_label.setText(fmt_time(win[0]))
-        rev = self.state.audio_rev
-        path = self._pv_cache.get((scope, round(win[0], 3), round(win[1], 3), rev))
-        if path and Path(path).exists():                        # made before, and nothing heard has changed since
-            self._pv = {"scope": scope, "t0": win[0], "t1": win[1], "rev": rev, "path": path}
-            self._start_audio(path, True, 0.0)
-            self._update_actions()
-            return
-        self._render_preview(self.state.plan, True, 0.0, window=win, scope=scope)
-
-    def _remember_pv(self, key, path):
-        """Keep the last few short previews, so going back to one plays it straight away; older and out-of-date
-        ones are deleted."""
-        rev = key[3]
-        for k in [k for k in self._pv_cache if k[3] != rev] + list(self._pv_cache)[:-11]:
-            old = self._pv_cache.pop(k, None)
-            if old and old != path and not (self._pv and self._pv["path"] == old):
-                Path(old).unlink(missing_ok=True)
-        self._pv_cache[key] = path
+        t0, t1 = preview_window(self.state.plan, scope, at)
+        self.timeline.set_playhead(t0)
+        self.time_label.setText(fmt_time(t0))
+        self._play_live(scope, t0, t1, t0)
 
     def stop(self):
         self._player.pause()
         t = self._pv["t0"] if self._pv and self._pv["scope"] != "mix" else 0.0
         if self._player.loaded:
-            self._player.seek(0.0)
+            self._player.seek(t - self._pv_offset())
         self.timeline.set_playhead(t)
         self.time_label.setText(fmt_time(t))
 
@@ -1010,7 +1008,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         st = self.state
         self.list.blockSignals(True)
         self.list.clear()
-        slots = planmod.timeline(st.plan) if st.plan.tracks else []
+        slots = st.slots()
         for i, t in enumerate(st.plan.tracks):
             an = st.lib[t.song_id]
             start = slots[i].start / SR
@@ -1053,7 +1051,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.b_up.setEnabled(st.sel > 0)
         self.b_down.setEnabled(0 <= st.sel < len(st.plan.tracks) - 1)
         self.a_locate.setEnabled(has)
-        pl = self._playing() and self._preview_is_full
+        pl = self._playing()
         self.a_play.setText("Pause" if pl else "Play")
         self.a_play.setIcon(theme.glyph_icon("❚❚" if pl else "▶"))
 
@@ -1132,6 +1130,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
             vp.close()
             vp._shutdown()
         self.library.shutdown()
+        self.inspector.vis_tab.shutdown()
         self._player.close()
         self.thumbs.shutdown()
         shutil.rmtree(self.tmp, ignore_errors=True)

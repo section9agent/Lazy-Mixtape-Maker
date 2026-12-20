@@ -323,3 +323,61 @@ def test_new_mix_from_all_songs(app, tmp_path, monkeypatch):
     assert tuple(a.id for a in order_songs(songs, MixSettings(shuffle=5))) == tuple(a.id for a in order_songs(songs, MixSettings(shuffle=5)))
     st.dirty = False
     w.close()
+
+
+def test_visual_tab_previews_clips_and_plays_live(app, tmp_path):
+    """The Visual tab shows a video clip's (or the song's own video's) picture, and a live preview of the visual
+    on its own, a bit bigger than before."""
+    import time
+    from PySide6.QtWidgets import QApplication
+    w, d = _mix_window(tmp_path)
+    s = w.state
+    tab = w.inspector.vis_tab
+    w.inspector.setCurrentWidget(tab)
+
+    def wait(cond, secs=60):
+        end = time.monotonic() + secs
+        while time.monotonic() < end and not cond():
+            QApplication.processEvents()
+            time.sleep(0.02)
+        return cond()
+    vi = next(i for i, t in enumerate(s.plan.tracks) if s.paths[t.song_id].endswith(".mp4"))
+    s.select(vi)
+    tab._refresh()
+    assert tab._target()[0] == "video"
+    assert wait(lambda: tab.pic.pixmap() is not None), tab.pic.text()       # a frame of the song's own video
+    assert tab.pic.minimumSize().width() >= 320
+    other = next(i for i in range(len(s.plan.tracks)) if i != vi)
+    s.select(other)
+    tab._refresh()
+    assert tab._target()[0] == "shader"
+    seen = []
+    tab._worker.frame.connect(lambda img, tag: seen.append(tag))
+    tab.b_live.setChecked(True)
+    assert wait(lambda: seen.count("live") >= 3)
+    tab.b_live.setChecked(False)
+    tab.shutdown()
+    s.dirty = False
+    w.close()
+
+
+def test_zoom_keeps_the_playhead_in_place(app, tmp_path):
+    from PySide6.QtWidgets import QApplication
+    w, d = _mix_window(tmp_path)
+    tl, sb = w.timeline, w.scroll.horizontalScrollBar()
+    QApplication.processEvents()                                  # (opening fits the mix to the window first)
+    tl.set_zoom(80.0)                                             # zoomed right in: the view can scroll
+    QApplication.processEvents()
+    assert sb.maximum() > 0
+    t = tl.total_seconds() * 0.5
+    w._seek(t)
+    sb.setValue(int(t * tl.pps + 20) - w.scroll.viewport().width() // 3)
+    QApplication.processEvents()
+    before = t * tl.pps + 20 - sb.value()                         # where the playhead is in the view
+    for z in (1 / 1.3, 1 / 1.3, 1.3, 1 / 1.3):
+        tl.set_zoom(tl.pps * z)
+        QApplication.processEvents()
+        on_screen = t * tl.pps + 20 - sb.value()
+        assert abs(on_screen - before) < 3 or sb.value() in (0, sb.maximum()), (tl.pps, on_screen, before)
+    w.state.dirty = False
+    w.close()

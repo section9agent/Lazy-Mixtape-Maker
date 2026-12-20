@@ -193,3 +193,29 @@ def test_library_window_imports_and_takes_drops(app, lib, tmp_path, monkeypatch)
     m.close()
     m.deleteLater()
     app.processEvents()
+
+
+def test_built_in_visuals_can_be_removed_and_brought_back(lib, app, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from lazy_mixtape_maker.gui.panels import ThumbCache
+    from lazy_mixtape_maker.gui.shader_manager import ShaderManager
+    from lazy_mixtape_maker.video import VideoSettings, pick_visuals
+    from lazy_mixtape_maker.visuals import BUILTIN, source_of
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    thumbs = ThumbCache()
+    m = ShaderManager(lib, thumbs)
+    plasma = next(iter(BUILTIN))
+    lib.remove(plasma)                                            # one of them
+    assert plasma not in [s.id for s in lib.all()] and lib.get(plasma) is not None   # (mixes using it keep it)
+    m.remove_builtins("shadertoy")                                # a whole family
+    assert not [s for s in lib.all() if s.builtin and source_of(s) == "shadertoy"]
+    vs = VideoSettings()
+    vs.mode = "random"
+    assert not set(pick_visuals(["a", "b", "c"], [None] * 3, vs, lib)) & set(BUILTIN)
+    m.restore_builtins()
+    assert plasma in [s.id for s in lib.all()]
+    m.shutdown(); thumbs.shutdown()
+    m.close()
+    m.deleteLater()
+    app.processEvents()

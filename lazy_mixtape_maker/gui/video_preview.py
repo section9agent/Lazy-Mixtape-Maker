@@ -5,10 +5,7 @@ the visuals, their blends, the cover/artist/title card - is what the exported vi
 It is driven by the timeline's playhead: press Play and it plays, drag the timeline and it scrubs."""
 from __future__ import annotations
 
-import threading
-from pathlib import Path
 
-import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
@@ -22,21 +19,16 @@ from .workers import FrameWorker
 TEXTURE_SR = 11025
 
 
-def _decimated_mono(path: str, out: list, stop: threading.Event):
-    """Read the rendered preview and keep a small mono copy for the music-reactive shaders."""
-    import soundfile as sf
-    try:
-        chunks = []
-        with sf.SoundFile(path) as f:
-            for block in f.blocks(blocksize=SR * 20, dtype="float32", always_2d=True):
-                if stop.is_set():
-                    return
-                m = block.mean(axis=1)
-                n = len(m) // 4 * 4
-                chunks.append(m[:n].reshape(-1, 4).mean(axis=1))
-        out.append(np.concatenate(chunks) if chunks else np.zeros(1, np.float32))
-    except Exception:  # noqa: BLE001
-        out.append(None)
+class _LiveMix:
+    """The mix as far as live playback has rendered it, looked at like an array (2, n) for AudioTexture."""
+
+    def __init__(self, snap, cache):
+        self.snap, self.cache = snap, cache
+        self.shape = (2, int(snap.total * SR))
+
+    def __getitem__(self, idx):
+        s = idx[1]
+        return self.snap.audio(self.cache, max(0, s.start or 0), min(self.shape[1], s.stop))
 
 
 class VideoPreviewWindow(QWidget):
@@ -47,9 +39,7 @@ class VideoPreviewWindow(QWidget):
         self.resize(720, 470)
         self._comp: FrameComposer | None = None
         self._audio = AudioTexture(None)
-        self._audio_path: str | None = None
-        self._mono_out: list = []
-        self._stop = threading.Event()
+        self._audio_path = None                    # the live.Snapshot it hears
         self._last = None
         self._dirty = True
         self._covers: dict[str, str | None] = {}
@@ -103,7 +93,7 @@ class VideoPreviewWindow(QWidget):
         self.overlay.blockSignals(False)
 
     def _duration(self) -> float:
-        slots = build_timeline(self.main.state.plan) if self.main.state.plan.tracks else []
+        slots = self.main.state.slots()
         return slots[-1].end / SR if slots else 0.0
 
     def _composer(self) -> FrameComposer | None:
@@ -124,22 +114,12 @@ class VideoPreviewWindow(QWidget):
         return self._comp
 
     def _sync_audio(self):
-        """Once the mix has been rendered for playback, feed its sound to music-reactive shaders."""
-        path = self.main.state.preview_path
-        if self._mono_out:
-            mono = self._mono_out.pop()
-            self._mono_out.clear()
-            if mono is not None and path == self._audio_path:
-                self._audio = AudioTexture(mono[None, :], TEXTURE_SR)
-                self._dirty = True
-        if path != self._audio_path:
-            self._audio_path = path
-            self._stop.set()
-            self._stop = threading.Event()
-            self._audio = AudioTexture(None)
+        """The music-reactive visuals hear the mix as Play renders it (the pieces rendered so far)."""
+        snap = self.main._snap[1] if self.main._snap and self.main._snap[0] == self.main.state.audio_rev else None
+        if snap is not self._audio_path:
+            self._audio_path = snap
+            self._audio = AudioTexture(None if snap is None else _LiveMix(snap, self.main.live_cache), SR)
             self._dirty = True
-            if path and Path(path).exists():
-                threading.Thread(target=_decimated_mono, args=(path, self._mono_out, self._stop), daemon=True).start()
 
     # --------------------------------------------------------------- loop
     def _tick(self):
@@ -152,7 +132,7 @@ class VideoPreviewWindow(QWidget):
         t = m.timeline.playhead
         self.time.setText(f"{fmt_time(t)} / {fmt_time(self._duration())}")
         reactive = self._audio_path is not None and self._audio.mono is not None
-        self.note.setText("" if reactive else "Press Play once: the mix is rendered and the visuals then react to your music.")
+        self.note.setText("" if reactive else "Press Play: the visuals react to your music as it plays.")
         if not (playing or self._dirty or t != self._last):
             return
         comp = self._composer()
@@ -200,7 +180,6 @@ class VideoPreviewWindow(QWidget):
     def _shutdown(self):
         """For good: when the app closes."""
         self.timer.stop()
-        self._stop.set()
         if self.worker is not None:
             self.worker.stop()
             self.worker.wait(3000)

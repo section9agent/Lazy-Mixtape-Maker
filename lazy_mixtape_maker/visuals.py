@@ -171,7 +171,9 @@ class Shader:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Shader":
-        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+        sh = cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+        normalize_inputs(sh.passes)
+        return sh
 
 
 # ------------------------------------------------------------- GLSL wrapping (shared)
@@ -180,21 +182,19 @@ in vec2 p;
 void main(){ gl_Position = vec4(p, 0.0, 1.0); }
 """
 
-_HEADER = """#version 330 core
-uniform vec3  iResolution;
+_UNIFORMS = """uniform vec3  iResolution;
 uniform float iTime;
 uniform float iTimeDelta;
+uniform float iFrameRate;
 uniform int   iFrame;
 uniform vec4  iMouse;
 uniform vec4  iDate;
 uniform float iSampleRate;
 uniform float iChannelTime[4];
 uniform vec3  iChannelResolution[4];
-uniform sampler2D iChannel0;
-uniform sampler2D iChannel1;
-uniform sampler2D iChannel2;
-uniform sampler2D iChannel3;
-out vec4 _lmm_fragColor;
+"""
+
+_HEADER_TAIL = """out vec4 _lmm_fragColor;
 #define texture2D texture
 #define textureCube texture
 #define HW_PERFORMANCE 1
@@ -217,13 +217,63 @@ void main(){
 }
 """
 
+# A Volume pass fills a 3D texture: it's drawn one slice (z) at a time, the slices stacked up in a tall 2D target.
+_FOOTER_VOLUME = """
+uniform float _lmm_vz;
+uniform float _lmm_vy;
+void main(){
+    vec4 c = vec4(0.0);
+    mainVolume(c, vec3(gl_FragCoord.x, gl_FragCoord.y - _lmm_vy, _lmm_vz + 0.5));
+    _lmm_fragColor = c;
+}
+"""
 
-def wrap_fragment(source: str, buffer: bool = False, common: str = "") -> str:
-    """Turn Shadertoy pass code into a desktop GLSL 3.30 program."""
+# A Cube pass fills a cubemap: each face is drawn in turn (OpenGL's face order and orientation).
+_FOOTER_CUBE = """
+uniform int _lmm_face;
+uniform float _lmm_fy;
+void main(){
+    vec2 f = vec2(gl_FragCoord.x, gl_FragCoord.y - _lmm_fy);
+    vec2 st = f / iResolution.xy * 2.0 - 1.0;
+    float sc = st.x, tc = st.y;
+    vec3 d;
+    if (_lmm_face == 0) d = vec3(1.0, -tc, -sc);
+    else if (_lmm_face == 1) d = vec3(-1.0, -tc, sc);
+    else if (_lmm_face == 2) d = vec3(sc, 1.0, tc);
+    else if (_lmm_face == 3) d = vec3(sc, -1.0, -tc);
+    else if (_lmm_face == 4) d = vec3(sc, -tc, 1.0);
+    else d = vec3(-sc, -tc, -1.0);
+    vec4 c = vec4(0.0);
+    mainCubemap(c, f, vec3(0.0), normalize(d));
+    _lmm_fragColor = c;
+}
+"""
+
+_FOOTERS = {"image": _FOOTER, "buffer": _FOOTER_BUFFER, "volume": _FOOTER_VOLUME, "cubemap": _FOOTER_CUBE}
+
+
+def sampler_type(kind) -> str:
+    """The GLSL sampler an input needs: cubemaps samplerCube, 3D textures sampler3D, the rest sampler2D."""
+    k = str(kind or "")
+    if k.startswith(("cube:", "cubetex:")):
+        return "samplerCube"
+    if k.startswith(("volume:", "volnoise:")):
+        return "sampler3D"
+    return "sampler2D"
+
+
+def wrap_fragment(source: str, buffer: bool = False, common: str = "", inputs: dict | None = None,
+                  kind: str | None = None, version: str = "330 core", shim: bool = False) -> str:
+    """Turn Shadertoy pass code into a desktop GLSL 3.30 program. inputs: {channel: kind} (sets each iChannel's
+    sampler type); kind: image | buffer | volume | cubemap."""
+    from . import glsl_compat
+    kind = kind or ("buffer" if buffer else "image")
     src = re.sub(r"^\s*#version[^\n]*\n?", "", source, flags=re.M)
     if common:
         src = re.sub(r"^\s*#version[^\n]*\n?", "", common, flags=re.M) + "\n" + src
-    return _HEADER + src + "\n" + (_FOOTER_BUFFER if buffer else _FOOTER)
+    src = glsl_compat.prepare(src, shim)
+    chans = "".join(f"uniform {sampler_type((inputs or {}).get(str(i)))} iChannel{i};\n" for i in range(4))
+    return f"#version {version}\n" + _UNIFORMS + chans + _HEADER_TAIL + src + "\n" + _FOOTERS.get(kind, _FOOTER)
 
 
 class ShaderError(RuntimeError):
@@ -271,13 +321,29 @@ def make_context():
     raise ShaderError("Could not create an OpenGL 3.3 context for rendering visuals: " + "; ".join(errors))
 
 
-def compile_program(ctx, source: str, buffer: bool = False, common: str = ""):
-    try:
-        return ctx.program(vertex_shader=VERTEX, fragment_shader=wrap_fragment(source, buffer, common))
-    except Exception as e:  # noqa: BLE001
-        msg = str(e).strip()
-        # moderngl prefixes the whole log; keep it readable
-        raise ShaderError(msg[:1500]) from None
+def compile_program(ctx, source: str, buffer: bool = False, common: str = "", inputs: dict | None = None,
+                    kind: str | None = None):
+    """Compile a pass. Drivers differ: if the plain way fails for a reason another way avoids (a driver that
+    won't take the "core" profile word; Mesa and a shader that defines its own version of a built-in), that's
+    tried too. The first error is the one reported."""
+    from . import glsl_compat
+    errors = []
+    full = (common + "\n" if common else "") + source
+    shims = (False, True) if glsl_compat.overloads_builtins(full) else (False,)
+    for shim in shims:
+        for version in ("330 core", "330", "410 core"):
+            try:
+                frag = wrap_fragment(source, buffer, common, inputs, kind, version, shim)
+                vert = VERTEX.replace("330 core", version, 1)
+                return ctx.program(vertex_shader=vert, fragment_shader=frag)
+            except Exception as e:  # noqa: BLE001
+                msg = str(e).strip()
+                errors.append(msg)
+                if not re.search(r"forced to be|profile token|version|not supported", msg, re.I):
+                    break                       # (not a version problem: another version won't help)
+        if not re.search(r"no matching (overloaded )?function|candidates are", errors[-1], re.I):
+            break
+    raise ShaderError(errors[0][:1500]) from None
 
 
 def validate(source: str, passes: list[dict] | None = None, kind: str = "shadertoy") -> str | None:
@@ -300,7 +366,8 @@ def validate(source: str, passes: list[dict] | None = None, kind: str = "shadert
             for p in passes:
                 if p.get("type") == "common":
                     continue
-                prog = compile_program(ctx, p["code"], buffer=p["type"] == "buffer", common=common)
+                prog = compile_program(ctx, p["code"], buffer=p["type"] == "buffer", common=common,
+                                       inputs=p.get("inputs"), kind=p.get("type"))
                 prog.release()
             return None
         prog = compile_program(ctx, source)
@@ -324,6 +391,40 @@ def shader_id_from_url(text: str) -> str | None:
 
 
 _BUFFER_FILES = {"buffer00": "A", "buffer01": "B", "buffer02": "C", "buffer03": "D"}
+_PASS_KIND = {"buffer": "buffer", "cubemap": "cube", "volume": "volume"}
+
+
+def _previz_kind(fname: str) -> str | None:
+    """What one of Shadertoy's stand-in pictures (/media/previz/...) means: another pass, or the keyboard."""
+    n = fname.lower().rsplit(".", 1)[0]
+    if n in _BUFFER_FILES:
+        return f"buffer:{_BUFFER_FILES[n]}"
+    m = re.fullmatch(r"(cubemap|volume)0([0-3])", n)
+    if m:
+        return f"{'cube' if m.group(1) == 'cubemap' else 'volume'}:{'ABCD'[int(m.group(2))]}"
+    if n == "keyboard":
+        return "keyboard"
+    if n == "webcam":
+        return "noise"
+    return None
+
+
+def normalize_inputs(passes: list[dict]) -> list[dict]:
+    """Fix inputs saved by earlier versions, which took the editor's stand-in pictures (buffer00.png...) for
+    real textures and asked for them as missing files."""
+    for p in passes or []:
+        ins = p.get("inputs")
+        if not ins:
+            continue
+        for ch, k in list(ins.items()):
+            if isinstance(k, str) and k.startswith("texture:"):
+                fixed = _previz_kind(k[8:])
+                if fixed:
+                    ins[ch] = fixed
+    return passes
+
+
+
 
 
 def shadertoy_entries(text: str) -> list[dict]:
@@ -364,46 +465,61 @@ def parse_shadertoy_json(text: str):
                             "the video uses your mix's audio.")
     common = "\n".join(p.get("code", "") for p in rps if p.get("type") == "common")
     warnings: list[str] = list(warnings_pre)
-    out_ids = {}
+    out_ids = {}                                   # output id -> what reads it ("buffer:A", "cube:A", "volume:A")
     for p in rps:
-        if p.get("type") == "buffer":
+        t = p.get("type")
+        if t in ("buffer", "cubemap", "volume"):
             letter = (p.get("name", "")[-1:] or "A").upper()
             for o in p.get("outputs", []):
-                out_ids[str(o.get("id"))] = letter
+                out_ids[str(o.get("id"))] = f"{_PASS_KIND[t]}:{letter}"
     unsupported: set[str] = set()
 
     def kind_of(inp):
         ct = inp.get("ctype") or inp.get("type")
+        fp = str(inp.get("filepath") or inp.get("src") or "").replace("\\", "/")
+        fname = fp.rsplit("/", 1)[-1]
+        if str(inp.get("id")) in out_ids:          # another pass (in the editor's own export they say "texture")
+            return out_ids[str(inp.get("id"))]
+        k = _previz_kind(fname) if "/previz/" in fp or ct in ("buffer", "keyboard") else None
+        if k:
+            return k
         if ct == "buffer":
-            letter = out_ids.get(str(inp.get("id")))
-            if not letter:
-                fp = str(inp.get("filepath", ""))
-                letter = next((v for k, v in _BUFFER_FILES.items() if k in fp), "A")
-            return f"buffer:{letter}"
+            return "buffer:A"
         if ct in ("music", "musicstream", "mic"):
             return "audio"
         if ct == "keyboard":
             return "keyboard"
+        if ct == "volume":                          # Shadertoy's two 3D noise textures
+            return "volnoise:grey" if "27012b4e" in fname else "volnoise:rgba"
+        if ct == "cubemap":
+            return f"cubetex:{fname}" if fname else "cubetex:"
         if ct in ("texture", "video"):
-            fp = str(inp.get("filepath") or inp.get("src") or "")
-            fname = fp.replace("\\", "/").rsplit("/", 1)[-1]
             if fname and fname.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp",
                                                  ".mp4", ".webm", ".ogv", ".mov", ".mkv", ".avi")):
                 return f"{'video' if ct == 'video' else 'texture'}:{fname}"
             if ct == "video":
                 unsupported.add(ct)
             return "noise"
-        if ct in ("webcam", "volume", "cubemap"):
+        if ct == "webcam":
             unsupported.add(ct)
         return "noise"
 
+    def samplers_of(p):
+        out = {}
+        for i in p.get("inputs", []):
+            smp = i.get("sampler") or {}
+            out[str(i.get("channel", 0))] = {"filter": str(smp.get("filter", "")), "wrap": str(smp.get("wrap", "")),
+                                             "vflip": str(smp.get("vflip", "true")).lower() != "false"}
+        return out
+
     passes = []
-    if any(p.get("type") == "buffer" for p in rps):
-        order = {"Buffer A": 0, "Buffer B": 1, "Buffer C": 2, "Buffer D": 3}
-        for p in sorted([p for p in rps if p.get("type") in ("buffer", "image")],
+    if any(p.get("type") in ("buffer", "cubemap", "volume") for p in rps):
+        order = {"Volume A": -2, "Cube A": -1, "Buffer A": 0, "Buffer B": 1, "Buffer C": 2, "Buffer D": 3}
+        for p in sorted([p for p in rps if p.get("type") in ("buffer", "cubemap", "volume", "image")],
                         key=lambda p: order.get(p.get("name"), 9)):
             passes.append({"name": p.get("name", "Image"), "type": p["type"], "code": p.get("code", ""),
-                           "inputs": {str(i.get("channel", 0)): kind_of(i) for i in p.get("inputs", [])}})
+                           "inputs": {str(i.get("channel", 0)): kind_of(i) for i in p.get("inputs", [])},
+                           "samplers": samplers_of(p)})
         if common.strip():
             passes.insert(0, {"name": "Common", "type": "common", "code": common, "inputs": {}})
     else:
@@ -411,7 +527,8 @@ def parse_shadertoy_json(text: str):
         if ins:       # keep which channel feeds what (e.g. the music on iChannel1) instead of guessing
             if common.strip():
                 passes.append({"name": "Common", "type": "common", "code": common, "inputs": {}})
-            passes.append({"name": "Image", "type": "image", "code": image.get("code", ""), "inputs": ins})
+            passes.append({"name": "Image", "type": "image", "code": image.get("code", ""), "inputs": ins,
+                           "samplers": samplers_of(image)})
     if unsupported:
         warnings.append("Uses inputs (" + ", ".join(sorted(unsupported))
                         + ") that aren't available offline; they're replaced with noise.")
@@ -559,10 +676,36 @@ class ShaderLibrary:
                 except Exception:  # noqa: BLE001 - one bad file must not hide the rest
                     continue
 
-    def all(self) -> list[Shader]:
+    def all(self, include_removed: bool = False) -> list[Shader]:
+        """Every visual: the built-in ones (less those you've removed) and yours."""
         milk = list(milk_builtins().values()) if milkdrop.available() else []
         vlm = list(vlm_builtins().values()) if jaguar.available() else []
-        return list(BUILTIN.values()) + milk + vlm + sorted(self._user.values(), key=lambda s: s.added)
+        built = list(BUILTIN.values()) + milk + vlm
+        if not include_removed:
+            gone = self.removed_builtins()
+            built = [s for s in built if s.id not in gone]
+        return built + sorted(self._user.values(), key=lambda s: s.added)
+
+    # -- built-in visuals you don't want: hidden from the library and never picked (mixes that use one keep it)
+    @staticmethod
+    def removed_builtins() -> set:
+        from . import prefs
+        return set(prefs.get("removed_builtins") or [])
+
+    def remove_builtins(self, ids) -> int:
+        from . import prefs
+        gone = self.removed_builtins()
+        new = {i for i in ids if self.get(i) is not None and self.get(i).builtin} - gone
+        prefs.set("removed_builtins", sorted(gone | new))
+        return len(new)
+
+    def restore_builtins(self, ids=None) -> int:
+        """Bring removed built-in visuals back (all of them when ids is None)."""
+        from . import prefs
+        gone = self.removed_builtins()
+        back = gone if ids is None else gone & set(ids)
+        prefs.set("removed_builtins", sorted(gone - back))
+        return len(back)
 
     def get(self, sid: str) -> Shader | None:
         if sid and sid.startswith("milk:"):
@@ -1039,8 +1182,9 @@ class ShaderLibrary:
         return added, have
 
     def remove(self, sid: str) -> None:
-        if sid in BUILTIN or sid.startswith("milk:"):
-            raise ValueError("Built-in visuals can't be removed.")
+        if sid in BUILTIN or sid.startswith(("milk:", "vlm:")):
+            self.remove_builtins([sid])                  # (a built-in one is only hidden: it can come back)
+            return
         self._user.pop(sid, None)
         f = self._where.pop(sid, None)
         if f is not None and f.exists():

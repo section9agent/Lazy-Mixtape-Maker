@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QVBoxLayout, QWidget)
 
 from ..video import AudioTexture
@@ -130,9 +130,22 @@ class ShaderManager(QWidget):
         self.b_milk = QPushButton("Add MilkDrop…")
         self.b_milk.setToolTip("Browse the MilkDrop preset pack, or import .milk files.")
         self.b_remove = QPushButton("Remove")
+        self.b_builtins = QPushButton("Built-in ▾")
+        self.b_builtins.setToolTip("Remove the built-in visuals you don't want (they're never picked for a mix), "
+                                   "or bring them back.")
+        bm = QMenu(self.b_builtins)
+        for label, fam in (("Remove all built-in Shadertoy-style visuals", "shadertoy"),
+                           ("Remove all built-in MilkDrop presets", "milkdrop"),
+                           ("Remove all built-in Jaguar CD VLM effects", "jaguar"),
+                           ("Remove every built-in visual", "all")):
+            bm.addAction(label, lambda fam=fam: self.remove_builtins(fam))
+        bm.addSeparator()
+        bm.addAction("Bring back the built-in visuals", self.restore_builtins)
+        self.b_builtins.setMenu(bm)
         self.b_export = QPushButton("Export…")
         for b in (self.b_add, self.b_milk, self.b_export, self.b_remove):
             row.addWidget(b)
+        row2_extra = self.b_builtins
         left.addLayout(row)
         row2 = QHBoxLayout()
         self.b_backup = QPushButton("Back up all…")
@@ -144,6 +157,7 @@ class ShaderManager(QWidget):
         self.b_restore = QPushButton("Import backup…")
         self.b_restore.setToolTip("Add back the visuals from a backup file.")
         row2.addWidget(self.b_files); row2.addWidget(self.b_backup); row2.addWidget(self.b_restore)
+        row2.addWidget(row2_extra)
         left.addLayout(row2)
         lay.addLayout(left, 3)
 
@@ -258,7 +272,9 @@ class ShaderManager(QWidget):
         self._busy = True
         self.name.setEnabled(bool(sh) and not sh.builtin)
         self.energy.setEnabled(bool(sh) and not sh.builtin)
-        self.b_remove.setEnabled(bool(sh) and not sh.builtin)
+        self.b_remove.setEnabled(bool(sh))
+        self.b_remove.setToolTip("Remove this built-in visual from the library (Built-in ▾ brings it back)"
+                                 if sh and sh.builtin else "Delete this visual from this computer")
         for b in (self.b_export, self.b_code, self.b_use, self.b_restart, self.b_play, self.b_remix):
             b.setEnabled(bool(sh))
         self.b_remix.setEnabled(bool(sh) and not sh.is_engine)
@@ -365,15 +381,39 @@ class ShaderManager(QWidget):
 
     def remove(self):
         sh = self.current()
-        if not sh or sh.builtin:
+        if not sh:
             return
-        if QMessageBox.question(self, "Lazy Mixtape Maker", f"Remove “{sh.name}” from this computer?") \
-                != QMessageBox.StandardButton.Yes:
+        ask = (f"Remove the built-in visual “{sh.name}”? It won't be in the library or picked for a mix any more "
+               "(a mix that already uses it keeps it). Built-in ▾ > Bring back the built-in visuals restores it."
+               if sh.builtin else f"Remove “{sh.name}” from this computer?")
+        if QMessageBox.question(self, "Lazy Mixtape Maker", ask) != QMessageBox.StandardButton.Yes:
             return
         self.shaders.remove(sh.id)
         self.thumbs.forget(sh.id)
         self.rebuild()
         self.changed.emit()
+
+    def remove_builtins(self, family: str):
+        from ..visuals import source_of
+        ids = [s.id for s in self.shaders.all() if s.builtin and (family == "all" or source_of(s) == family)]
+        if not ids:
+            return
+        if QMessageBox.question(self, "Lazy Mixtape Maker",
+                                f"Remove {len(ids)} built-in visual{'s' if len(ids) != 1 else ''} from the library? "
+                                "They won't be picked for a mix (a mix that already uses one keeps it). "
+                                "Built-in ▾ > Bring back the built-in visuals restores them.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        self.shaders.remove_builtins(ids)
+        self.rebuild()
+        self.changed.emit()
+
+    def restore_builtins(self):
+        n = self.shaders.restore_builtins()
+        self.rebuild()
+        self.changed.emit()
+        QMessageBox.information(self, "Lazy Mixtape Maker", f"{n} built-in visual{'s' if n != 1 else ''} brought back."
+                                if n else "No built-in visuals have been removed.")
 
     def export(self):
         sh = self.current()

@@ -106,6 +106,11 @@ class AboutDialog(QDialog):
         self.credits.setOpenExternalLinks(True)
         self.credits.setHtml(credits_html())
         lay.addWidget(self.credits, 1)
+        motto = QLabel("YOU CAN'T REPLACE A REAL DJ")
+        motto.setObjectName("motto")
+        motto.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        motto.setStyleSheet("font-weight:bold;font-size:15px;letter-spacing:2px;color:#ff5d73;padding:6px")
+        lay.addWidget(motto)
 
         upd = QHBoxLayout()
         self.auto = QCheckBox("Check for updates automatically")

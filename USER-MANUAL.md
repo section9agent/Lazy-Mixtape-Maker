@@ -90,6 +90,8 @@ Use **Generate mix** (Ctrl+G) to build, or rebuild, the mix. Rebuilding replaces
 | **Match keys** | Shifts a song by up to 2 semitones so it sounds good with the song before it. |
 | **Let the AI add effects** | Lets the AI use echo, delay, reverb, filter sweeps, flanger, backspin, cut and stutter. |
 
+**Transitions and effects to never use…** (a button in this window, or **Mix > Never use…**) lists every song transition, every effect and every video transition. Tick the ones the app must never pick (a backspin, say, or crossfades) and it picks something else instead, whenever it makes a mix (Generate, New mix, Refresh AI suggestions) or picks a random video transition. It applies to every mix, and you can still choose any of them yourself in the editors.
+
 **Project settings…** (Mix menu, Ctrl+Shift+G) opens these same options at any time, without starting over. With **Rebuild the whole mix with these settings now** unticked (the default), the settings are applied to the mix as it is: tempos, blends, key matching and the AI's effects are refreshed, while your song order and your hand edits (trims, your own effects, your own transitions) stay. Tick the box to make the mix again from scratch. Changes can be undone.
 
 **Refresh AI suggestions** (Mix menu) redoes everything you haven't changed by hand and keeps your own edits.
@@ -100,18 +102,20 @@ Use **Generate mix** (Ctrl+G) to build, or rebuild, the mix. Rebuilding replaces
 
 ## 5. Playing the mix
 
-- **Play / Pause** (Space) renders a preview and plays it. It re-renders after you edit something.
-- **Preview** (beside the time, above the timeline) chooses what Play renders:
+- **Play / Pause** (Space) plays the mix straight away. It's rendered **as it plays**, a few seconds at a time just ahead of what you hear (about a second before the first sound), with every effect, blend and stem change in it, exactly as it will be exported. You never wait for a whole preview to be made first. While it catches up, the time shows *(rendering…)*.
+- Parts you've already heard are kept in memory, so they play again instantly. After an edit, only the pieces the edit touched are rendered again; the rest of the mix is still there.
+- Changes are heard the next time you press Play (or click the timeline); a piece that's already playing isn't changed under you.
+- **Preview** (beside the time, above the timeline) chooses what Play plays:
 
 | Preview | What plays | Good for |
 |---|---|---|
-| **1 transition (2 songs)** | The blend nearest the playhead, from about 10 seconds before it to 10 seconds after. | Checking a transition after you change it. Ready in a few seconds. |
+| **1 transition (2 songs)** | The blend nearest the playhead, from about 10 seconds before it to 10 seconds after. | Checking a transition after you change it, again and again. |
 | **4 songs** | The four songs around the playhead's nearest blend, from 10 seconds before the first of their three blends to 10 seconds after the last. | Hearing how a run of songs flows. |
 | **Whole mix** | Everything, starting at the playhead. | Listening right through. |
 
 - A short preview sounds exactly like that part of the finished mix. Its playhead moves along the mix's own timeline, so you can see where you are. Click inside it to jump around in it. Click outside it and the next Play makes a new preview there. If it was playing, that starts straight away.
 - When a short preview ends, the playhead goes back to its start, so Play hears it again.
-- **Play only renders when the sound has changed.** A preview (any of the three) is kept until you change something you'd hear: a song, a blend, an effect, the trim, the tempo, Remove vocals, stems being split. Renaming a song, markers, visuals and other video settings, or selecting things don't count, and neither does an edit you've undone: the preview made before it plays straight away again. The last dozen short previews are kept, so going back to a transition you've already heard doesn't render it again either.
+- **Nothing is rendered twice.** What you've heard is kept until you change something you'd hear (a song, a blend, an effect, the trim, the tempo, Remove vocals, stems being split), and even then only around that change. Renaming a song, markers, visuals and video settings, or selecting things don't count, and neither does an edit you've undone.
 - **Stop** returns to the start (of the short preview, or of the mix).
 - Click the ruler or empty timeline space to move the playhead.
 - The app remembers your choice of Preview.
@@ -146,7 +150,9 @@ Songs sit in two alternating rows, like two decks. Each song shows:
 
 Point at a badge or an effect to see its details. Hovered and selected markers light up.
 
-Zoom with **−**, **+**, **Fit**, or Ctrl + mouse wheel.
+Zoom with **−**, **+**, **Fit**, or Ctrl + mouse wheel. Zooming keeps the playhead where it is on screen (or brings it to the middle if it was out of view), so you zoom in on the spot you're working on.
+
+Big mixes (a couple of hundred songs) stay smooth: the timeline only draws the part you can see, and the playhead moving while you listen no longer redraws the whole timeline.
 
 | Drag… | To… |
 |---|---|
@@ -186,7 +192,13 @@ The window shows the song's waveform with **four lines**, each with a tab at the
 The map is used everywhere the beats matter: lining songs up in blends, stem transitions, effects that snap to beats, the Mashup Studio and the AI's choices. It's saved with the song (next to it, and in the project's songs folder), so it's kept when you re-analyse the song or run deep analysis, and in every mix that uses it. Undo and redo work for it like any other edit.
 
 ### Transition tab (the blend after the selected song)
-- **Style**: bass-swap blend, crossfade, cut with an effect, or hard cut.
+- **Style**: bass-swap blend, crossfade, cut with an effect, hard cut, one of the blends below, or a stem transition (see [Stems and stem transitions](#stems-and-stem-transitions)).
+  - **Filter fade**: this song closes down to its bass while the next opens up from its treble.
+  - **Echo out**: this song drops away early, leaving its echoes ringing over the next one coming in.
+  - **Drop swap**: the next song builds quietly underneath (just its top end), then takes over in one go on the middle beat.
+  - **Power down**: this song slows to a stop like a switched-off turntable, and the next one starts.
+
+  The AI uses these now and then among its bass swaps and crossfades.
 - **Blend length**: in beats (4 beats = 1 bar).
 - **Effects at this transition**: untick to turn off every effect around this blend, both the AI's and yours. They are only muted, so ticking it again brings them back.
 - **Back to the AI's choice**.
@@ -196,6 +208,9 @@ Drag songs in the **Songs in the mix** list, or use the bold **up / down arrow**
 
 ### Visual tab
 Pick the visual for the selected song (used in video export). See [Making a video](#10-making-a-video).
+
+- The picture shows the visual, or a frame a second into a video clip (or into the song's own video).
+- **▶ Live preview** plays it: the visual moving on its own (no transitions, at a small size), or the clip running. **❚❚ Stop preview** stops it; it also stops when you leave the tab.
 
 ---
 
@@ -217,6 +232,13 @@ Open the **Effects** tab for the selected song. Use **Add at start** or **Add at
 | **Backspin** | Rewinds like a record being pulled back, then stops. | speed |
 | **Cut (crossfader chop)** | Chops the sound in time, like a DJ working the crossfader. | mode, division, duty, floor |
 | **Stutter (beat repeat)** | Repeats a slice of the music, and can speed up into a roll. | beats, roll, level |
+| **Tape stop (power down)** | Slows to a stop, the pitch falling with it, like a turntable switched off; silence after. | curve |
+| **Bitcrusher (lo-fi)** | Fewer bits and a lower sample rate: crunchy old-sampler sound. | bits, rate Hz, mix |
+| **Phaser** | Swirling, sweeping notches. | rate, depth, feedback, stages |
+| **Reverse** | Plays that stretch backwards. | level |
+| **Telephone / radio** | As if from a small speaker: only the middle frequencies, a bit overdriven. | low Hz, high Hz, drive |
+| **Auto-pan** | Swings the sound left and right in time with the beat. | beats, depth |
+| **Noise riser (whoosh)** | A rising white-noise sweep added on top, building into the next part. | level, start Hz, end Hz |
 
 **Cut modes:** *gate* closes the sound completely on every slice; *bass_kill* removes the lows on closed slices; *highs_kill* removes the highs. **division** is the slice length in beats, and **duty** is how much of each slice stays open.
 
@@ -258,6 +280,8 @@ The AI picks effects too (you can turn that off in Generate mix). Its choices ar
 | **MP3** | 320 kbps |
 | **FLAC** | 24-bit, best (maximum) compression |
 
+Long mixes are fine: a mix of several hours is built on the disk, in the folder you save it to (as a temporary file, deleted afterwards), instead of in memory, and saved a piece at a time. While it's being made that needs free space on that drive of about 1.5 GB per hour of mix. A WAV longer than about 6¾ hours is too big for the ordinary WAV format (4 GB), so it's saved as **RF64**, the WAV format for big files, which current audio software reads. MP3 and FLAC have no such limit.
+
 Along with the audio, a **.cue** file and a plain-text **track list** are saved next to it, with a track break where each song comes in. Use **Cue sheet** (bottom tab) to see the list, **Copy track list** to paste it somewhere, or **Save cue sheet…** to save it on its own.
 
 ---
@@ -285,6 +309,8 @@ Settings are in the **Visuals** tab at the bottom:
 ### Video files in a mix
 
 Add video files (mp4, mkv, mov, webm, avi, m4v) like any song. Their sound is mixed and beat-matched as usual (and split into stems: the app takes the sound out for the stem engine), and **in the exported video the file's own picture is shown instead of a visual**, following the same tempo changes as the sound. Songs that are plain audio keep getting visuals, so you can mix both kinds. In **Video transitions → Default transition** the option **Use video files as the picture** turns this off. In the **Visual** tab, the list of a video song starts with **▶ This song's own video**: pick any visual to show that instead of the video, and pick **▶ This song's own video** to switch back. A clip you chose with **Use a video clip…** is remembered the same way (**▶ Video clip: …**), so you can try a visual and go back. In the **Visual** tab, **Use a video clip…** shows any video file (looped) while a song plays.
+
+**Portrait videos** (filmed upright on a phone, or square) are shown whole, in the middle of the picture, over a zoomed-in, blurred copy of themselves that fills the rest of the frame, the way phones and TV news show them. That goes for clips and for video songs, in the preview and in the exported video. A phone video stored on its side with a note to turn it is turned upright first. Landscape videos fill the picture as before.
 
 ### Video transitions
 
@@ -326,7 +352,8 @@ Open the **Shader library** tab (bottom of the main window, or inside the Visual
 - **Import ZIP / files…** adds shaders from files, many at once (see *Importing shader files* below). You can also drop the files on the Shader library.
 - **Back up all…** saves every visual you added (with their textures and clips) into one `.lmmshaders` file. **Import backup…** adds them back (ones you already have are skipped).
 - **Export…**: save a visual as a file to back it up or share it.
-- **Remove**: delete one of your own visuals. Built-ins can't be removed.
+- **Remove**: delete one of your own visuals. On a built-in visual it removes it from the library: it isn't listed or picked for mixes any more (a mix that already uses it keeps it).
+- **Built-in ▾**: remove all the built-in Shadertoy-style visuals, all the built-in MilkDrop presets, all the Jaguar CD VLM effects, or every built-in visual at once; **Bring back the built-in visuals** restores everything you removed.
 - **Use for the whole video**: sets the video to one visual.
 
 ### Shader Remix Studio: make a visual react to the music
@@ -366,7 +393,16 @@ Each shader is named as it is on Shadertoy, with its author and a link back to i
 
 **Shaders that need files.** When a Shadertoy shader uses textures or video clips, the app tries to download them straight away and saves them **with the shader**: such a shader gets its own folder, `shaders/<shader name>/`, holding its `.json` and its files (shaders that need nothing stay as single files in `shaders`). If a file can't be downloaded (no internet, or Shadertoy refused), the app tells you which files are missing, the link to get each one, and the folder to put it in. The same steps are saved in that folder as `HOW-TO-ADD-MISSING-FILES.txt`. Save the file there under the exact name shown, then click **Download missing files** (or just reopen the shader). **Open its folder** opens it for you.
 
-Textures and video clips: a channel can be set to **Texture image…** or **Video clip…**, which opens a file browser. For shaders you download or import, the app finds the textures and clips the code uses and shows exactly those on the right channel; if a file isn't on your computer yet, it says so and the **…** button next to the channel lets you pick it. Webcam, cube-map and 3D-texture inputs can't work offline and are replaced with noise. A shader's own *sound* tab is ignored: the video always uses your mix's audio. A shader's music input can be on any channel (iChannel0–3) and reacts to the mix.
+Textures and video clips: a channel can be set to **Texture image…** or **Video clip…**, which opens a file browser. For shaders you download or import, the app finds the textures and clips the code uses and shows exactly those on the right channel; if a file isn't on your computer yet, it says so and the **…** button next to the channel lets you pick it. A shader's own *sound* tab is ignored: the video always uses your mix's audio. A shader's music input can be on any channel (iChannel0–3) and reacts to the mix.
+
+**Shadertoy features the app runs, as the website does:**
+
+- **Buffer A–D** tabs (they keep their pictures from frame to frame), the **Common** tab, and the **keyboard** input (no keys are pressed during a video). In the editor's own export (and the browser extension's ZIP) a buffer read by another tab is listed as a picture called buffer00.png; the app knows it's the buffer and doesn't ask for that file. Shaders imported by earlier versions that asked for such files are put right automatically.
+- **Volume** tabs (mainVolume: a 3D texture the other tabs read, 64 × 64 × 64) and **Cube** tabs (mainCubemap: a cubemap, 256 pixels a face).
+- Shadertoy's **3D noise textures**, and **cubemap** textures (their six pictures, when you add them; until then a plain sky).
+- Each input's **filter** (nearest, linear, mipmap), **wrap** (clamp, repeat) and **vflip**, as set on Shadertoy.
+- Code the website's browser accepts but some graphics drivers trip on: a macro called with a negative number (Mesa, on Linux and the Steam Deck, read `x--1.0` as a decrement), a shader with its own version of a built-in function such as `mix()`, characters such as an em dash in a comment, and drivers that won't take the usual version line. The app smooths all of these out before compiling.
+- Webcam input can't work offline and is replaced with noise.
 
 ---
 
@@ -419,6 +455,8 @@ Very long files (over about 40 minutes) work too; the music-reactive part of the
 ---
 
 ## 13. Settings
+
+**Settings → Split into 6 stems (guitar and piano apart)**: songs are split into six stems instead of four. See [Stems and stem transitions](#stems-and-stem-transitions).
 
 **Settings → Show cover art, artist and title on videos** is the master switch for the lower-left card.
 
@@ -538,7 +576,9 @@ In **Edit code** (Visuals tab or Shader Manager) the **Name** box at the top let
 
 ## Stems and stem transitions
 
-The app can split a song into four **stems** (drums, bass, vocals and everything else) and use them for transitions that an ordinary blend can't do.
+The app can split a song into four **stems** (drums, bass, vocals and everything else) and use them for transitions that an ordinary blend can't do. With **Settings > Split into 6 stems** it splits songs into six instead: the guitar and the piano get stems of their own (needed for the guitar swap).
+
+Each song's stems are in a folder of their own inside the project's **stems** folder, named after the song: **Artist - Title - Key - Tempo** (for example *Chrome Lagoon - Neon Arcade Hearts - A minor - 124 BPM*), with the stem files (drums.flac, bass.flac, vocals.flac, other.flac, and guitar.flac and piano.flac for 6 stems) inside. Folders from earlier versions, named by a code, are renamed the next time the mix is opened.
 
 ### The stem transitions
 
@@ -553,10 +593,17 @@ Pick them in the **Transition** tab under *Style*, like any other transition:
 - **Stems: a cappella out** - this song's music falls away under its singer, who carries on alone; then the next song comes in underneath and its singer takes over.
 - **Stems: mashup** - this song's singer carries on over the *next* song's music, and hands over to the new singer at the end of the blend.
 - **Stems: next singer arrives** - the next song's singer comes in over this song's music, then the music changes underneath.
+- **Stems: melody swap** - the melodies change over first: the next song's melody, synths and keys (the "everything else" stem, guitars included with 4 stems) come in while this song's go, over this song's beat; then the beat and bass swap, and the singers change over.
+- **Stems: layer by layer** - the songs change over one layer at a time: the drums, then the bass, then the music, then the singer.
+- **Stems: call and response** - the two singers trade lines, back and forth, while the music blends underneath.
+- **Stems: double drop** - both songs' beats play together in the middle of the blend, and the basses swap.
+- **Stems: strip down, build up** - this song strips away from the top (singer, music, drums, bass) and the next one builds up from its bass.
+- **Stems: beat swap** - the drums switch over in an instant on the middle beat while everything else glides across.
+- **Stems: guitar swap** - the guitars change over first, then the rest of the songs blend as a DJ would. It needs both songs split into **6 stems**; with 4 stems the guitars are mixed in with the rest of the music, so a melody swap plays instead and the status bar says so (switch on Settings > Split into 6 stems, then **Mix > Split songs into stems…** splits them again).
 
 Longer blends (16 to 32 beats or more) suit these best. For mashups it helps when the two songs are in matching keys.
 
-To have the AI use stem blends wherever a proper blend fits, choose **Stem blends, varied** as the transition style in the settings window (or in Mix > Project settings). The AI then picks among the bass swap, bass and singers swap, drums first, drums last, instrumental bridge and breakdown; the a cappella and mashup styles depend on the singing, so they are left for you to choose.
+To have the AI use stem blends wherever a proper blend fits, choose **Stem blends, varied** as the transition style in the settings window (or in Mix > Project settings). The AI then picks among the bass swap, bass and singers swap, drums first, drums last, instrumental bridge, breakdown, melody swap, layer by layer, double drop, strip down / build up and beat swap; the a cappella, mashup and call-and-response styles depend on the singing, so they are left for you to choose.
 
 ### Splitting songs
 

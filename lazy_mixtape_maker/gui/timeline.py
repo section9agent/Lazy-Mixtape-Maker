@@ -10,7 +10,7 @@ import colorsys
 
 import numpy as np
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
@@ -38,17 +38,26 @@ SECTION_COLORS = {
 FX_COLORS = {
     "echo": "#4cc9f0", "delay": "#4895ef", "reverb": "#b388eb", "filter": "#ffd166",
     "flange": "#06d6a0", "backspin": "#ef476f", "cut": "#ff9f1c", "stutter": "#2ec4b6",
+    "tape_stop": "#f15bb5", "bitcrush": "#9ef01a", "phaser": "#00bbf9", "reverse": "#fee440",
+    "telephone": "#c9ada7", "autopan": "#80ffdb", "noise_riser": "#e0e1dd",
 }
 
 
-TRANS_COLORS = {"eq_swap": "#4cc9f0", "crossfade": "#7ae582", "cut_fx": "#ffb454", "cut": "#ff6b6b"}
+TRANS_COLORS = {"eq_swap": "#4cc9f0", "crossfade": "#7ae582", "cut_fx": "#ffb454", "cut": "#ff6b6b",
+                "filter_fade": "#ffd166", "echo_out": "#4895ef", "drop_swap": "#f15bb5", "power_down": "#ef476f"}
 TRANS_SHORT = {"eq_swap": "bass swap", "crossfade": "crossfade", "cut_fx": "cut + fx", "cut": "cut",
                "stem_bass": "stems: bass", "stem_blend": "stems: blend", "stem_drums_first": "stems: drums first",
                "stem_drums_last": "stems: drums last", "stem_instrumental": "stems: instrumental",
                "stem_breakdown": "stems: breakdown", "stem_acapella_out": "stems: a cappella",
-               "stem_mashup": "stems: mashup", "stem_vocal_in": "stems: vocal in"}
+               "stem_mashup": "stems: mashup", "stem_vocal_in": "stems: vocal in",
+               "stem_melody_swap": "stems: melody swap", "stem_guitar_swap": "stems: guitar swap",
+               "filter_fade": "filter fade", "echo_out": "echo out", "drop_swap": "drop swap",
+               "power_down": "power down", "stem_layers": "stems: layers", "stem_call_response": "stems: call & response",
+               "stem_double_drop": "stems: double drop", "stem_strip_build": "stems: strip / build",
+               "stem_beat_swap": "stems: beat swap"}
 FX_SHORT = {"echo": "ECH", "delay": "DLY", "reverb": "REV", "filter": "FLT", "flange": "FLG", "backspin": "BSP",
-            "cut": "CUT", "stutter": "STU"}
+            "cut": "CUT", "stutter": "STU", "tape_stop": "STP", "bitcrush": "BIT", "phaser": "PHS",
+            "reverse": "REV↺", "telephone": "TEL", "autopan": "PAN", "noise_riser": "RSR"}
 
 
 def trans_color(kind: str) -> QColor:
@@ -77,35 +86,80 @@ class TimelineWidget(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumHeight(RULER_H + TOP_PAD + 2 * LANE_H + LANE_GAP + FX_H + 12)
+        self._slots = None                 # the plan's timeline, worked out once per change (a big mix: 200+ songs)
+        self._want_scroll = None           # where a zoom wants the view scrolled to
         state.changed.connect(self._refresh)
         state.selection.connect(self.update)
 
     # ------------------------------------------------------------------ geometry
+    def slots(self):
+        return self.state.slots()
+
     def total_seconds(self) -> float:
-        slots = build_timeline(self.state.plan)
+        slots = self.slots()
         return (slots[-1].end / SR + 8.0) if slots else 60.0
 
     def _refresh(self):
+        self._slots = None
         self.setMinimumWidth(int(self.total_seconds() * self.pps) + 60)
         self.update()
 
-    def set_zoom(self, pps: float):
+    def _scroll_area(self):
+        from PySide6.QtWidgets import QScrollArea
+        w = self.parentWidget()
+        while w is not None and not isinstance(w, QScrollArea):
+            w = w.parentWidget()
+        return w
+
+    def set_zoom(self, pps: float, anchor: float | None = None):
+        """Zoom, keeping the playhead (or `anchor`, in seconds) where it is on screen: in the middle if it was
+        off screen."""
+        old = self.pps
         self.pps = max(1.0, min(80.0, pps))
+        area = self._scroll_area()
+        sb = area.horizontalScrollBar() if area is not None else None
+        at = self.playhead if anchor is None else anchor
+        if sb is not None:
+            view = area.viewport().width()
+            on_screen = at * old + 20 - sb.value()
+            if not (0 <= on_screen <= view):
+                on_screen = view / 2
         self._refresh()
+        if sb is not None:
+            self.resize(max(self.minimumWidth(), self.width() if self.pps >= old else self.minimumWidth()),
+                        self.height())
+            want = int(at * self.pps + 20 - on_screen)
+            self._want_scroll = want
+            if not getattr(self, "_hooked", False):           # (the scroll range catches up a moment later)
+                sb.rangeChanged.connect(lambda _a, _b: self._want_scroll is not None and sb.setValue(self._want_scroll))
+                self._hooked = True
+            sb.setValue(want)
+
+            def done():
+                if self._want_scroll is not None:
+                    sb.setValue(self._want_scroll)
+                self._want_scroll = None
+            QTimer.singleShot(0, done)
 
     def fit_to(self, width: int):
         self.set_zoom(max(1.0, (width - 70) / max(10.0, self.total_seconds())))
 
     def set_playhead(self, seconds: float):
+        if seconds == self.playhead:
+            return
+        h = self.height()
+        for t in (self.playhead, seconds):        # only the strips where it was and where it is now
+            x = int(t * self.pps + 20)
+            self.update(x - 3, 0, 7, h)
         self.playhead = seconds
+        return
         self.update()
 
     def _lane_y(self, i: int) -> float:
         return RULER_H + TOP_PAD + (i % 2) * (LANE_H + LANE_GAP)
 
     def _rects(self):
-        plan = self.state.plan
-        slots = build_timeline(plan)
+        slots = self.slots()
         out = []
         for i, s in enumerate(slots):
             x = s.start / SR * self.pps + 20
@@ -152,8 +206,14 @@ class TimelineWidget(QWidget):
             return
         slots, rects = self._rects()
         plan = st.plan
+        area = QRectF(ev.rect()).adjusted(-200, 0, 200, 0)          # only what's being redrawn (and its badges)
+        vis = [i for i, r in enumerate(rects) if r.right() >= area.left() and r.left() <= area.right()]
+        if vis:
+            lo, hi = max(0, vis[0] - 1), min(len(rects), vis[-1] + 2)
+        else:
+            lo = hi = 0
         # transitions: a tint behind the songs...
-        for i, s in enumerate(slots):
+        for i, s in list(enumerate(slots))[lo:hi]:
             if i and s.trans_in:
                 z = self._trans_zone(i, s, rects[i])
                 col = trans_color(s.trans_in.type)
@@ -161,10 +221,10 @@ class TimelineWidget(QWidget):
                     and (self._drag or {}).get("i") == i
                 if z.width() > 0:
                     p.fillRect(z, QColor(col.red(), col.green(), col.blue(), 70 if on else 42))
-        for i, (t, s, r) in enumerate(zip(plan.tracks, slots, rects)):
-            self._paint_track(p, i, t, s, r)
+        for i in range(lo, hi):
+            self._paint_track(p, i, plan.tracks[i], slots[i], rects[i])
         # ...and their edges and badges on top, so they read over the waveforms
-        for i, s in enumerate(slots):
+        for i, s in list(enumerate(slots))[lo:hi]:
             if i and s.trans_in:
                 self._paint_transition(p, i, s, rects[i])
         # playhead
@@ -602,7 +662,7 @@ class TimelineWidget(QWidget):
 
     def wheelEvent(self, ev):
         if ev.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self.set_zoom(self.pps * (1.15 if ev.angleDelta().y() > 0 else 1 / 1.15))
+            self.set_zoom(self.pps * (1.15 if ev.angleDelta().y() > 0 else 1 / 1.15))    # (on the playhead)
             ev.accept()
         else:
             ev.ignore()
