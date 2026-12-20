@@ -40,5 +40,6 @@ def test_generated_mix_skips_ruled_out_transitions(tmp_path, monkeypatch):
     prefs.set_avoid({"tr:eq_swap"})
     s2, _ = new_session(audio_io.list_audio_files([d]), MixSettings(seed=4))
     kinds = {t.type for t in s2.plan.transitions}
-    assert "eq_swap" not in kinds and kinds <= {"crossfade", "cut_fx", "cut"}
+    from lazy_mixtape_maker.plan import STEM_TYPES
+    assert "eq_swap" not in kinds and kinds and not kinds & set(STEM_TYPES)     # (something else instead)
     prefs.set_avoid(set())

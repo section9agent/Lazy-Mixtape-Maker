@@ -574,7 +574,29 @@ class EffectsTab(_Tab):
         self.state.select(i, None)
 
 
+def _video_still(path: str, w: int, h: int, t: float = 1.0):
+    """A frame of a video (fitted like the exported video, portrait ones over their blurred copy), read with
+    ffmpeg: no OpenGL needed. None if it can't be read."""
+    import subprocess
+    from PySide6.QtGui import QImage
+    from .. import audio_io
+    from ..video import fit_filter
+    for at in (t, 0.0):
+        try:
+            out = subprocess.run([audio_io.ffmpeg(), "-v", "error", "-ss", f"{at:.3f}", "-i", str(path),
+                                  "-frames:v", "1", "-filter_complex", fit_filter(path, w, h, 30),
+                                  "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                                 capture_output=True, timeout=30, **audio_io._no_window()).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if len(out) >= w * h * 3:
+            return QImage(out[:w * h * 3], w, h, w * 3, QImage.Format.Format_RGB888).copy()
+    return None
+
+
 class TrackVisualTab(_Tab):
+    _still_ready = Signal(object, object)                 # (image, target)
+
     def __init__(self, state, thumbs: ThumbCache):
         super().__init__(state)
         self.thumbs = thumbs
@@ -605,6 +627,7 @@ class TrackVisualTab(_Tab):
         self._live_t0 = 0.0
         self._live_k = 0
         self._still_for = None
+        self._still_ready.connect(self._got_still)
         from PySide6.QtCore import QTimer
         self._timer = QTimer(self)
         self._timer.setInterval(66)
@@ -730,7 +753,25 @@ class TrackVisualTab(_Tab):
             return
         self._still_for = target
         self.pic.setText("…")
+        if target[0] in ("clip", "video"):                 # (read straight from the file: works without OpenGL)
+            import threading
+            path = str(target[1])
+            def read():
+                img = _video_still(path, 320, 180)
+                try:
+                    self._still_ready.emit(img, target)
+                except RuntimeError:                       # (the window closed meanwhile)
+                    pass
+            threading.Thread(target=read, daemon=True).start()
+            return
         self._ensure_worker().submit(self._job(target, 1.0, 0), ("still", target))
+
+    def _got_still(self, img, target):
+        if img is None:
+            if target == self._still_for and not self.b_live.isChecked():
+                self.pic.setText(f"Couldn't read the video {Path(str(target[1])).name}")
+            return
+        self._frame(img, ("still", target))
 
     def _frame(self, img, tag):
         from PySide6.QtGui import QPixmap

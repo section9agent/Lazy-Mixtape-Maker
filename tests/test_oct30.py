@@ -352,9 +352,15 @@ def test_visual_tab_previews_clips_and_plays_live(app, tmp_path):
     tab._refresh()
     assert tab._target()[0] == "shader"
     seen = []
-    tab._worker.frame.connect(lambda img, tag: seen.append(tag))
+    tab._ensure_worker().frame.connect(lambda img, tag: seen.append(tag))
     tab.b_live.setChecked(True)
-    assert wait(lambda: seen.count("live") >= 3)
+    ok = wait(lambda: seen.count("live") >= 3 or "OpenGL" in tab.pic.text())
+    if "OpenGL" in tab.pic.text():                                      # (some CI machines have no OpenGL 3.3)
+        tab.b_live.setChecked(False)
+        tab.shutdown()
+        s.dirty = False
+        pytest.skip("no OpenGL")
+    assert ok
     tab.b_live.setChecked(False)
     tab.shutdown()
     s.dirty = False
