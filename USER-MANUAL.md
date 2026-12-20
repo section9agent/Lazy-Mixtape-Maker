@@ -75,7 +75,7 @@ Menus: **File**, **Edit**, **Mix**, **Tools** (Visualization Studio), **Settings
 
 ## 4. Generating a mix
 
-Use **Generate mix** (Ctrl+G) to build, or rebuild, the mix. Rebuilding replaces anything you changed by hand, and the dialog warns you before it does.
+Use **Generate mix** (Ctrl+G) to build, or rebuild, the mix. Rebuilding replaces anything you changed by hand, and the dialog warns you before it does. Songs you **locked** (Ctrl+L, see [Song tab](#song-tab)) are the exception: they stay exactly as they are, in their place, with their blends.
 
 | Option | What it does |
 |---|---|
@@ -173,6 +173,7 @@ Movements snap to beats.
 - **Back to the AI's choice**: resets the trim.
 - Shows the song's tempo, the speed it plays at, and its key (and any pitch shift). A song you've beat-mapped shows its tempo to two decimals and *(beat-mapped by you)*.
 - **Beat mapper…**: set the song's beats by hand (see below).
+- **Lock this song (keep it as it is in a new mix)** (also **Edit → Lock song**, Ctrl+L): a locked song is left exactly as it is when you press **New mix** or **Generate mix**, or change the **Mix settings**: it keeps its place in the order, its start and end, its tempo and speed, its key shift and loudness, its effects (yours and the AI's), its visual, and the blends into it and out of it (their style and length, and their effects). The songs around it are mixed again as usual, and the ones next to it change speed during the blend to meet the locked song's tempo. A locked song shows a 🔒 on the timeline and *locked* in the song list. You can still edit it by hand; untick the box to let the AI change it again. Locks are saved with the mix.
 - **Remove vocals**: plays the whole song without its singer, an instrumental. It's a setting of the song itself, separate from its effects (they still apply, and the **Effects at this transition** switch doesn't touch it), and it holds everywhere the song plays, its blends included. It works from the song's stems: a song that's already been split just has its vocal stem turned off, straight away. One that hasn't been split is offered for splitting when you tick the box (or later with **Split this song into stems…**); until it's split, it plays with its vocals and the Song tab says why. Needs the **-Stems** download. The song list and timeline mark the song *no vocals*. **New mix** keeps it on for that song. It can be undone, and it's saved with the mix.
 
 ### Beat mapper: set a song's beats by hand
@@ -397,12 +398,49 @@ Textures and video clips: a channel can be set to **Texture image…** or **Vide
 
 **Shadertoy features the app runs, as the website does:**
 
-- **Buffer A–D** tabs (they keep their pictures from frame to frame), the **Common** tab, and the **keyboard** input (no keys are pressed during a video). In the editor's own export (and the browser extension's ZIP) a buffer read by another tab is listed as a picture called buffer00.png; the app knows it's the buffer and doesn't ask for that file. Shaders imported by earlier versions that asked for such files are put right automatically.
+- **Buffer A–D** tabs (they keep their pictures from frame to frame), the **Common** tab, and the **keyboard** and **mouse** (played for you, in time with the music: see below). In the editor's own export (and the browser extension's ZIP) a buffer read by another tab is listed as a picture called buffer00.png; the app knows it's the buffer and doesn't ask for that file. Shaders imported by earlier versions that asked for such files are put right automatically.
 - **Volume** tabs (mainVolume: a 3D texture the other tabs read, 64 × 64 × 64) and **Cube** tabs (mainCubemap: a cubemap, 256 pixels a face).
 - Shadertoy's **3D noise textures**, and **cubemap** textures (their six pictures, when you add them; until then a plain sky).
 - Each input's **filter** (nearest, linear, mipmap), **wrap** (clamp, repeat) and **vflip**, as set on Shadertoy.
 - Code the website's browser accepts but some graphics drivers trip on: a macro called with a negative number (Mesa, on Linux and the Steam Deck, read `x--1.0` as a decrement), a shader with its own version of a built-in function such as `mix()`, characters such as an em dash in a comment, and drivers that won't take the usual version line. The app smooths all of these out before compiling.
 - Webcam input can't work offline and is replaced with noise.
+
+### Visuals that follow the song
+
+**Mouse and keyboard, played for you.** A visual made to be steered (a game, a racer, a camera you drag round) would stand still in a video, with nobody at the controls. So the app plays them, in time with the music:
+
+- **The mouse**: the button is held down from the middle of the picture and the pointer glides round a figure of eight that takes four bars, wider when the music is louder, with a little kick on every beat and a bigger one at a drop. A new section turns the figure.
+- **The keyboard** (the arrow keys and W A S D together, so either works): forward all the time, except in a break; left and right in turn on the beat (every other bar in quiet parts, every bar when it's loud); **space** on the first beat of every bar of a chorus and through a drop; **shift** in the loudest bars; back (down / S) at the end of each bar of the outro.
+
+It's the same in the preview, the Visual tab and the video. **Settings → Play the mouse and keys for visuals that need them** turns it off (they then stay still, as on Shadertoy before you touch anything).
+
+**The song, for shader writers.** Every Shadertoy visual can also read what the music is doing. Use these names in your code (no need to declare them; a visual only gets the ones it uses, so ordinary Shadertoy code is unaffected):
+
+| Name | What it is |
+|---|---|
+| `float iBpm` | The tempo you hear now (the song's tempo times the speed it plays at in the mix) |
+| `float iBeat` | Beats since the song's first downbeat. `fract(iBeat)` is where you are in the beat (0 on the beat) |
+| `float iBar` | Bars since the first downbeat (4 beats a bar). `mod(iBeat, 4.0)` is the beat within the bar |
+| `float iSongTime` | Seconds into the song (its own time, not the mix's) |
+| `float iSongLength` | The song's length in seconds |
+| `float iSongProgress` | 0 at the start of the song, 1 at its end |
+| `int iSection` | 0 intro, 1 verse, 2 chorus, 3 bridge, 4 break, 5 outro |
+| `float iSectionProgress` | 0 to 1 through the current section |
+| `float iEnergy` | How loud and busy this bar is, 0 to 1 |
+| `float iDrop` | 1 at a drop (a big chorus after something quieter), fading to 0 over four beats |
+| `int iSongIndex` | Which song of the mix this is (0 = the first) |
+
+They follow the song under each visual: during a blend, the outgoing visual hears the outgoing song and the incoming one the incoming song; in **One visual for the whole video** they follow whichever song is playing. A beat-mapped song gives the exact beats. In the Visualization Studio, and for thumbnails, the visuals get a steady beat at the project's tempo. A small example that flashes on the beat and changes colour with the section:
+
+```glsl
+void mainImage(out vec4 c, in vec2 p) {
+    vec3 cols[6] = vec3[6](vec3(.2,.3,.8), vec3(.2,.7,.9), vec3(1.,.3,.6),
+                           vec3(.6,.3,1.), vec3(.1,.1,.2), vec3(.9,.6,.2));
+    vec3 col = cols[clamp(iSection, 0, 5)] * (0.25 + 0.75 * iEnergy);
+    col += pow(1.0 - fract(iBeat), 4.0) * 0.4 + iDrop * 0.4;
+    c = vec4(col, 1.0);
+}
+```
 
 ---
 
@@ -456,6 +494,8 @@ Very long files (over about 40 minutes) work too; the music-reactive part of the
 
 ## 13. Settings
 
+**Settings → Play the mouse and keys for visuals that need them**: on by default. See [Visuals that follow the song](#visuals-that-follow-the-song).
+
 **Settings → Split into 6 stems (guitar and piano apart)**: songs are split into six stems instead of four. See [Stems and stem transitions](#stems-and-stem-transitions).
 
 **Settings → Show cover art, artist and title on videos** is the master switch for the lower-left card.
@@ -474,6 +514,7 @@ Very long files (over about 40 minutes) work too; the music-reactive part of the
 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | New / Open / Save / Save as |
 | Ctrl+I / Ctrl+Shift+I | Add songs / Add folder |
 | Ctrl+Shift+E | Edit song info (cover, artist, title) |
+| Ctrl+L | Lock / unlock the selected song |
 | Ctrl+G | Generate mix |
 | Ctrl+B | Beat mapper (for the selected song) |
 | Ctrl+Shift+N | New mix (from every song you've added) |

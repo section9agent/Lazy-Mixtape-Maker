@@ -8,6 +8,7 @@ Design rules
 - Effects are anchored to a track's start or end, so they follow the song."""
 from __future__ import annotations
 
+import copy
 import math
 import random
 import uuid
@@ -68,6 +69,8 @@ class TrackPlan:
     effects: list[Effect] = field(default_factory=list)
     uid: str = field(default_factory=_uid)
     no_vocals: bool = False      # play the song without its singer (needs it split into stems)
+    locked: bool = False         # kept as it is - place, length, tempo, key, effects and the blends either side -
+                                 # when the mix is made again or its settings change (your own edits still work)
 
 
 @dataclass
@@ -501,9 +504,18 @@ def recompute(plan: MixPlan, lib: dict[str, SongAnalysis], regen_effects: bool =
     speed/pitch/gain, default bounds, transitions and AI effects. User edits are kept."""
     s = plan.settings
     songs = [lib[t.song_id] for t in plan.tracks]
+    keep = {t.uid: (t.rate, t.rate_in, t.rate_out, t.bpm, t.matched) for t in plan.tracks if t.locked}
     pair_ok = _plan_tempos(plan, songs)
+    for t in plan.tracks:                                  # locked songs keep their tempo...
+        if t.uid in keep:
+            t.rate, t.rate_in, t.rate_out, t.bpm, t.matched = keep[t.uid]
+    if keep:
+        pair_ok = _meet_locked(plan, pair_ok)              # ...and their neighbours blend at it
     prev = None
     for t, an in zip(plan.tracks, songs):
+        if t.locked:                                       # (its key, loudness and length stay as they are)
+            prev = ((an.key_tonic + t.pitch) % 12, an.key_mode)
+            continue
         # key matching against the previous track as it will actually sound
         t.pitch = 0
         if s.key_match and prev is not None:
@@ -520,14 +532,30 @@ def recompute(plan: MixPlan, lib: dict[str, SongAnalysis], regen_effects: bool =
             t.src_start, t.src_end = default_bounds(an, s, t.rate)
 
     old = {(x.from_uid, x.to_uid): x for x in plan.transitions}
+    out_of = {x.from_uid: x for x in plan.transitions}
+    into = {x.to_uid: x for x in plan.transitions}
     new = []
+    n = len(plan.tracks)
     if regen_effects:
-        for t in plan.tracks:
-            t.effects = [e for e in t.effects if not e.auto]
+        for i, t in enumerate(plan.tracks):
+            if t.locked:
+                continue
+            after = i + 1 < n and plan.tracks[i + 1].locked      # (the effects of a locked blend stay too)
+            before = i > 0 and plan.tracks[i - 1].locked
+            t.effects = [e for e in t.effects if not e.auto or (after and e.anchor == "end")
+                         or (before and e.anchor == "start")]
     for i, (a, b) in enumerate(zip(plan.tracks, plan.tracks[1:])):
         rng = random.Random(f"{s.seed}:{a.song_id}:{b.song_id}")
         tr = old.get((a.uid, b.uid))
         meet = math.sqrt(a.bpm * b.bpm) if (a.rate_out or b.rate_in) and not (s.master_bpm or s.tempo_mode == "locked") else 0.0
+        if a.locked or b.locked:
+            held = tr or (out_of.get(a.uid) if a.locked else None) or (into.get(b.uid) if b.locked else None)
+            if held is not None:                           # a locked song's blends stay as they are
+                tr = Transition(a.uid, b.uid, held.type, held.overlap_beats, held.auto, fx=held.fx)
+                tr.matched = bool(pair_ok[i])
+                tr.tempo = float(_edge_tempo(a, b))
+                new.append(tr)
+                continue
         if tr is None or tr.auto:
             ttype, beats = _auto_transition(a, b, pair_ok[i], plan, lib, rng)
             tr = Transition(a.uid, b.uid, ttype, beats, True, fx=old[(a.uid, b.uid)].fx if (a.uid, b.uid) in old else True)
@@ -540,11 +568,70 @@ def recompute(plan: MixPlan, lib: dict[str, SongAnalysis], regen_effects: bool =
     return plan
 
 
-def plan_mix(lib: dict[str, SongAnalysis], song_ids: list[str], settings: MixSettings | None = None) -> MixPlan:
+def _edge_tempo(a: TrackPlan, b: TrackPlan) -> float:
+    """The tempo two songs blend at: the locked one's (else what they meet at)."""
+    for t, r in ((b, b.rate_in), (a, a.rate_out)):
+        if t.locked and t.rate:
+            return (t.bpm / t.rate) * (r or t.rate)
+    return math.sqrt(a.bpm * b.bpm)
+
+
+def _meet_locked(plan: MixPlan, pair_ok: list[bool]) -> list[bool]:
+    """Next to a locked song, the other song meets the locked one's tempo during their blend (the locked song's
+    speeds stay as they were). Returns the per-boundary beat-match flags."""
+    ms = plan.settings.max_tempo_stretch
+    out = list(pair_ok)
+    for i, (a, b) in enumerate(zip(plan.tracks, plan.tracks[1:])):
+        if a.locked == b.locked:
+            continue
+        lk, other = (a, b) if a.locked else (b, a)
+        edge = (lk.bpm / lk.rate) * ((lk.rate_out if lk is a else lk.rate_in) or lk.rate) if lk.rate else lk.bpm
+        eff = other.bpm / other.rate if other.rate else other.bpm
+        if eff <= 0 or edge <= 0:
+            continue
+        want = min((edge / (eff * k) for k in (0.5, 1.0, 2.0)), key=lambda r: abs(math.log(r)))  # (half / double time)
+        ok = abs(want - 1) <= ms * 2 + 1e-9
+        r = float(np.clip(want, 1 - 2 * ms, 1 + 2 * ms))
+        if other is a:
+            other.rate_out = r
+        else:
+            other.rate_in = r
+        out[i] = ok
+    return out
+
+
+def plan_mix(lib: dict[str, SongAnalysis], song_ids: list[str], settings: MixSettings | None = None,
+             keep: "MixPlan | None" = None) -> MixPlan:
+    """A new mix of these songs. With `keep` (the current mix), its locked songs stay exactly where and as they
+    are - the same place in the order, settings, effects and blends - and the other songs fill the places around
+    them."""
     settings = settings or MixSettings()
-    songs = order_songs([lib[i] for i in song_ids], settings)
-    plan = MixPlan(settings=settings, tracks=[TrackPlan(song_id=a.id) for a in songs])
+    locked = {i: copy.deepcopy(t) for i, t in enumerate(keep.tracks) if t.locked} if keep else {}
+    held = {t.song_id for t in locked.values()}
+    songs = order_songs([lib[i] for i in song_ids if i not in held], settings) if \
+        [i for i in song_ids if i not in held] else []
+    free = iter(TrackPlan(song_id=a.id) for a in songs)
+    tracks: list[TrackPlan] = []
+    n = len(songs) + len(locked)
+    for i in range(n):
+        if i in locked:
+            tracks.append(locked[i])
+        else:
+            nxt = next(free, None)
+            if nxt is not None:
+                tracks.append(nxt)
+    tracks += [locked[i] for i in sorted(locked) if i >= n]          # (past the end of a shorter mix)
+    plan = MixPlan(settings=settings, tracks=tracks)
+    if locked:
+        uids = {t.uid for t in locked.values()}
+        plan.transitions = [copy.deepcopy(x) for x in keep.transitions if x.from_uid in uids or x.to_uid in uids]
     return recompute(plan, lib)
+
+
+def set_locked(plan, lib, which, on: bool):
+    """Lock a song (or unlock it): a locked song is left exactly as it is when the mix is made again."""
+    plan.tracks[_find(plan, which)].locked = bool(on)
+    return plan
 
 
 # ----------------------------------------------------------------------- timeline

@@ -259,6 +259,9 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.a_overlay.setCheckable(True)
         self.a_overlay.setChecked(prefs.overlay_enabled())
         self.a_overlay.setToolTip("On by default. Turn off to leave the card out of every video (mix videos and the studio).")
+        self.a_lock = act("Lock song (keep it as it is in a new mix)", self.toggle_lock, "Ctrl+L",
+                          "A locked song stays where it is, with its length, tempo, key, effects and the blends either "
+                          "side, when you make a new mix or change the mix settings")
         self.a_info = act("Edit song info…", self.edit_song_info, "Ctrl+Shift+E", "Change the selected song's cover art, artist and title")
         self.a_quit = act("Quit", self.close, "Ctrl+Q")
         self.a_about = act("About Lazy Mixtape Maker…", self.about)
@@ -268,6 +271,13 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.a_copy_songs.setChecked(prefs.copy_songs())
         self.a_copy_songs.setToolTip("On by default: saving a mix copies its songs into the project's songs folder, "
                                      "so the project has everything it needs.")
+        self.a_auto_input = act("Play the mouse and keys for visuals that need them",
+                                lambda on: prefs.set("auto_input", bool(on)))
+        self.a_auto_input.setCheckable(True)
+        self.a_auto_input.setChecked(bool(prefs.get("auto_input")))
+        self.a_auto_input.setToolTip("On by default: a visual made to be steered with the mouse or keyboard (a game, a "
+                                     "camera you drag) gets them moved for it, in time with the music. Off: they "
+                                     "stay still, as on Shadertoy before you touch anything.")
         self.a_six = act("Split into 6 stems (guitar and piano apart)", lambda on: prefs.set("six_stems", bool(on)))
         self.a_six.setCheckable(True)
         self.a_six.setChecked(bool(prefs.get("six_stems")))
@@ -286,7 +296,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
                   None, self.a_audio, self.a_video, self.a_both, self.a_cue, None, self.a_quit):
             f.addAction(a) if a else f.addSeparator()
         e = m.addMenu("&Edit")
-        for a in (self.a_undo, self.a_redo, None, self.a_info, self.a_del):
+        for a in (self.a_undo, self.a_redo, None, self.a_info, self.a_lock, self.a_del):
             e.addAction(a) if a else e.addSeparator()
         mx = m.addMenu("&Mix")
         for a in (self.a_gen, self.a_newmix, self.a_settings, self.a_avoid, self.a_refresh, self.a_beats, self.a_stems,
@@ -301,6 +311,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         sm.addAction(self.a_overlay)
         sm.addAction(self.a_copy_songs)
         sm.addAction(self.a_six)
+        sm.addAction(self.a_auto_input)
         sm.addSeparator()
         sm.addAction(self.a_clear_old)
         hm = m.addMenu("&Help")
@@ -571,6 +582,17 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.run_task(f"Analysing {len(files)} song{'s' if len(files) != 1 else ''}…",
                       lambda cb, cancel: analyze_library(files, progress=cb), done)
 
+    def toggle_lock(self):
+        st = self.state
+        i = st.sel
+        if i < 0 or i >= len(st.plan.tracks):
+            self.statusBar().showMessage("Select a song to lock first.", 5000)
+            return
+        on = not st.plan.tracks[i].locked
+        st.edit(lambda p, lib: planmod.set_locked(p, lib, i, on))
+        self.statusBar().showMessage(("Locked: it stays as it is when the mix is made again." if on else
+                                      "Unlocked: a new mix can change it again."), 6000)
+
     def edit_song_info(self, index=None):
         """Cover art, artist and title of a song. It starts with what the song has now; Reset goes back to the file's tags."""
         i = self.state.sel if not isinstance(index, int) else index
@@ -647,9 +669,11 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
 
     # ---------------------------------------------------------------- the mix
     def _has_hand_edits(self) -> bool:
+        """Changes by hand that a new mix would replace (locked songs and their blends keep theirs)."""
         p = self.state.plan
-        return any((not t.auto_bounds) or any(not e.auto for e in t.effects) for t in p.tracks) or \
-            any(not tr.auto for tr in p.transitions)
+        locked = {t.uid for t in p.tracks if t.locked}
+        return any((not t.auto_bounds) or any(not e.auto for e in t.effects) for t in p.tracks if not t.locked) or \
+            any(not tr.auto for tr in p.transitions if tr.from_uid not in locked and tr.to_uid not in locked)
 
     def generate(self):
         if not self.state.plan.tracks:
@@ -685,6 +709,9 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
                 msg += f"\n\nThe {extra} song{'s' if extra != 1 else ''} you took out of the mix will be back in it."
             if self._has_hand_edits():
                 msg += "\n\nYour changes by hand will be replaced (Undo brings the old mix back)."
+            n_locked = sum(t.locked for t in st.plan.tracks)
+            if n_locked:
+                msg += f"\n\nThe {n_locked} locked song{'s stay' if n_locked != 1 else ' stays'} just as {'they are' if n_locked != 1 else 'it is'}."
             if QMessageBox.question(self, APP, msg) != QMessageBox.StandardButton.Yes:
                 return
         st.new_mix()
@@ -1015,6 +1042,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
             it = QListWidgetItem(f"{i + 1}.  {an.title}\n      {an.artist + '  ·  ' if an.artist else ''}"
                                  f"{an.camelot}  ·  {an.bpm:.0f} BPM  ·  at {fmt_time(start)}"
                                  + ("  ·  no vocals" if t.no_vocals else "")
+                                 + ("  ·  🔒 locked" if t.locked else "")
                                  + ("" if t.song_id in st.paths else "   — FILE NOT FOUND"))
             pm = QPixmap(12, 12)
             pm.fill(track_color(i, False))

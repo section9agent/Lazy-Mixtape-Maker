@@ -166,6 +166,12 @@ class TrackTab(_Tab):
                                 "grid (like ACID's Beatmapper)")
         self.b_beats.clicked.connect(lambda: self.window().beat_mapper() if hasattr(self.window(), "beat_mapper") else None)
         lay.addWidget(self.b_beats)
+        self.lock = QCheckBox("Lock this song (keep it as it is in a new mix)")
+        self.lock.setToolTip("A locked song stays where it is - with its length, tempo, key, effects and the blends "
+                             "either side - when you press New mix, Generate mix, or change the mix settings. "
+                             "You can still change it by hand. (Ctrl+L)")
+        self.lock.toggled.connect(self._lock)
+        lay.addWidget(self.lock)
         self.novox = QCheckBox("Remove vocals")
         self.novox.setToolTip("Play this whole song without its singer (an instrumental), blends included. "
                               "It's a setting of the song, separate from the effects.\n"
@@ -242,8 +248,17 @@ class TrackTab(_Tab):
             QListWidgetItem(f"{fmt_time(s.start)}  {s.label}  ({fmt_time(s.end - s.start)})", self.sections)
         self.b_auto.setEnabled(not t.auto_bounds)
 
+    def _lock(self, on):
+        if self._busy or self.idx() < 0:
+            return
+        i = self.idx()
+        self.state.edit(lambda p, lib: planmod.set_locked(p, lib, i, on))
+
     def _novox_state(self, t):
         from .. import stems
+        self.lock.blockSignals(True)
+        self.lock.setChecked(bool(t is not None and t.locked))
+        self.lock.blockSignals(False)
         self.novox.blockSignals(True)
         self.novox.setChecked(bool(t is not None and t.no_vocals))
         self.novox.blockSignals(False)
@@ -728,8 +743,15 @@ class TrackVisualTab(_Tab):
             self._worker.start()
         return self._worker
 
+    def _clock(self):
+        """The selected song's music, from its start (so the preview's visual follows its beat and sections)."""
+        from ..songclock import SongClock
+        tr = self.state.selected_track()
+        an = self.state.lib.get(tr.song_id) if tr is not None else None
+        return SongClock(an, 0.0, None, self.idx()) if an is not None else None
+
     @staticmethod
-    def _job(target, t, k):
+    def _job(target, t, k, clock=None):
         kind, what = target
 
         def job(r):
@@ -739,7 +761,7 @@ class TrackVisualTab(_Tab):
                     r.audio = AudioTexture(None)       # (a gentle stand-in beat for music-reactive visuals)
                 r.last_t = -1.0
                 r.update_audio(t)
-                r.draw_shader(what, t, k, 0)
+                r.draw_shader(what, t, k, 0, audio_t=t, clock=clock)
             elif not r.draw_video(what, t, 0, loop=True):
                 raise RuntimeError(f"Couldn't read the video {Path(what).name}")
             return r.composite(0.0)
@@ -764,7 +786,7 @@ class TrackVisualTab(_Tab):
                     pass
             threading.Thread(target=read, daemon=True).start()
             return
-        self._ensure_worker().submit(self._job(target, 1.0, 0), ("still", target))
+        self._ensure_worker().submit(self._job(target, 1.0, 0, self._clock()), ("still", target))
 
     def _got_still(self, img, target):
         if img is None:
@@ -799,7 +821,8 @@ class TrackVisualTab(_Tab):
         if target is None or not self.isVisible():
             return
         self._live_k += 1
-        self._worker.submit(self._job(target, time.monotonic() - self._live_t0, self._live_k), "live")
+        self._worker.submit(self._job(target, time.monotonic() - self._live_t0, self._live_k, self._clock()),
+                            "live")
 
     def hideEvent(self, e):
         if self.b_live.isChecked():

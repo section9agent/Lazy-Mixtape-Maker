@@ -319,10 +319,11 @@ class AppState(QObject):
         novox = {t.song_id for t in self.plan.tracks if t.no_vocals}   # a choice about the song: it stays
 
         def fn(plan, library):
-            self.session.plan = planmod.plan_mix(library, ids, settings)
+            locked = {t.uid for t in plan.tracks if t.locked}
+            self.session.plan = planmod.plan_mix(library, ids, settings, keep=plan)
             for t in self.session.plan.tracks:
-                t.no_vocals = t.song_id in novox
-            self.video.assignments = {}
+                t.no_vocals = t.no_vocals if t.uid in locked else t.song_id in novox
+            self.video.assignments = {k: v for k, v in self.video.assignments.items() if k in locked}
 
         self.edit(fn)
         self.sel, self.sel_fx = -1, None

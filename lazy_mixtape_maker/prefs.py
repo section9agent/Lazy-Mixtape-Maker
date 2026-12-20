@@ -7,7 +7,8 @@ import json
 from .visuals import data_dir
 
 _DEFAULTS = {"show_overlay": True, "auto_update": True,
-             "copy_songs": True}     # saving a mix copies its songs into the project folder (songs/)     # cover art + artist + title on every video, until switched off
+             "copy_songs": True,
+             "auto_input": True}      # visuals that want a mouse or keyboard get them played in time with the music     # saving a mix copies its songs into the project folder (songs/)     # cover art + artist + title on every video, until switched off
 
 
 def _file():

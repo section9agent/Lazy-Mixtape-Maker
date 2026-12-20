@@ -343,7 +343,7 @@ class TimelineWidget(QWidget):
         f = QFont(self.font().family(), 9)
         f.setBold(True)
         p.setFont(f)
-        label = f"{i + 1}. {an.title}"
+        label = f"{'🔒 ' if t.locked else ''}{i + 1}. {an.title}"
         lab = p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, int(rect.width() - 16))
         for dx, col in ((1, QColor(0, 0, 0, 200)), (0, QColor("#ffffff"))):
             p.setPen(col)
@@ -352,6 +352,8 @@ class TimelineWidget(QWidget):
         sub = f"{an.artist + '  ·  ' if an.artist else ''}{an.camelot}  ·  {(t.bpm or self.state.plan.master_bpm):.0f} BPM"
         if t.no_vocals:
             sub += "  ·  no vocals"
+        if t.locked:
+            sub += "  ·  locked"
         if t.pitch:
             sub += f"  ·  {t.pitch:+d} st"
         if i == st.sel or rect.width() > 150:

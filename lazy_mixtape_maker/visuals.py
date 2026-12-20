@@ -266,14 +266,15 @@ def wrap_fragment(source: str, buffer: bool = False, common: str = "", inputs: d
                   kind: str | None = None, version: str = "330 core", shim: bool = False) -> str:
     """Turn Shadertoy pass code into a desktop GLSL 3.30 program. inputs: {channel: kind} (sets each iChannel's
     sampler type); kind: image | buffer | volume | cubemap."""
-    from . import glsl_compat
+    from . import glsl_compat, songclock
     kind = kind or ("buffer" if buffer else "image")
     src = re.sub(r"^\s*#version[^\n]*\n?", "", source, flags=re.M)
     if common:
         src = re.sub(r"^\s*#version[^\n]*\n?", "", common, flags=re.M) + "\n" + src
     src = glsl_compat.prepare(src, shim)
     chans = "".join(f"uniform {sampler_type((inputs or {}).get(str(i)))} iChannel{i};\n" for i in range(4))
-    return f"#version {version}\n" + _UNIFORMS + chans + _HEADER_TAIL + src + "\n" + _FOOTERS.get(kind, _FOOTER)
+    song = songclock.declarations(src)            # (iBpm, iBeat, iSection... for the visuals that use them)
+    return f"#version {version}\n" + _UNIFORMS + song + chans + _HEADER_TAIL + src + "\n" + _FOOTERS.get(kind, _FOOTER)
 
 
 class ShaderError(RuntimeError):

@@ -517,6 +517,13 @@ class _ShaderInstance:
                 self.buf[f"cube:{letter}"] = {"t": cubes, "cur": 0, "target": tgt,
                                               "fbo": r.ctx.framebuffer(color_attachments=[tgt]),
                                               "pbo": [r.ctx.buffer(reserve=n * n * 16) for _ in range(6)]}
+        from . import songclock
+        progs = [p["prog"] for p in self.passes]
+        self.uses_mouse = any("iMouse" in pr for pr in progs)
+        self.uses_keys = any(k == "keyboard" for p in self.passes for k in (p["inputs"] or {}).values())
+        self.uses_song = any(n in pr for pr in progs for n in songclock.UNIFORMS)
+        self.music: dict | None = None               # what the music is doing for this frame (see draw)
+        self.mouse = (0.0, 0.0, 0.0, 0.0)
         self.frame = 0
         self.last_t = -1.0
 
@@ -577,7 +584,10 @@ class _ShaderInstance:
         _set(prog, "iTime", float(t))
         _set(prog, "iTimeDelta", 1.0 / max(1, self.r.fps))
         _set(prog, "iFrame", int(self.frame))
-        _set(prog, "iMouse", (0.0, 0.0, 0.0, 0.0))
+        _set(prog, "iMouse", self.mouse)
+        if self.music is not None and self.uses_song:
+            for name, v in self.music.items():
+                _set(prog, name, int(v) if isinstance(v, int) else float(v))
         _set(prog, "iDate", (2026.0, 1.0, 1.0, float(t)))
         _set(prog, "iChannelTime", [float(t)] * 4)
         sizes = self._bind(p, t)
@@ -587,11 +597,28 @@ class _ShaderInstance:
             except Exception:  # noqa: BLE001
                 pass
 
-    def draw(self, t: float, slot: int):
+    def _music(self, t: float, clock, clock_t):
+        """Work out the music for this frame, and the played-for-you mouse and keyboard if the visual wants them."""
+        from . import songclock
+        if not (self.uses_song or self.uses_mouse or self.uses_keys):
+            return
+        clock = clock or songclock.SongClock.plain(self.r.bpm)
+        ct = t if clock_t is None else clock_t
+        m = self.music = clock.at(ct)
+        auto = self.r.auto_input
+        if self.uses_mouse:
+            self.mouse = songclock.auto_mouse(m, self.r.w, self.r.h, self.frame == 0) if auto else (0.0, 0.0, 0.0, 0.0)
+        if self.uses_keys:
+            data = (songclock.keyboard_texture(m, clock.at(ct - 1.0 / max(1, self.r.fps)) if self.frame else None)
+                    if auto else bytes(256 * 3))
+            self.r.key_tex.write(data)
+
+    def draw(self, t: float, slot: int, clock=None, clock_t: float | None = None):
         r = self.r
         if t < self.last_t - 1e-6:
             self.reset()
         self.last_t = t
+        self._music(t, clock, clock_t)
         try:
             for p in self.passes:
                 if p["type"] == "buffer":
@@ -658,6 +685,8 @@ class GLRenderer:
         import moderngl
 
         self.fps = fps
+        self.bpm = 120.0                         # a steady beat for visuals drawn without a song (thumbnails)
+        self.auto_input = bool(prefs.get("auto_input"))
         self.mgl = moderngl
         self.w, self.h = int(width), int(height)
         self.ctx = make_context()
@@ -708,7 +737,9 @@ class GLRenderer:
             self.programs[key] = got
         return got
 
-    def draw_shader(self, shader: Shader, t: float, frame: int, slot: int, audio_t: float | None = None):
+    def draw_shader(self, shader: Shader, t: float, frame: int, slot: int, audio_t: float | None = None,
+                    clock=None):
+        """clock: the songclock.SongClock of the song this is shown over (read at audio_t, the mix time)."""
         if shader.is_jaguar:
             from .jaguar import JaguarError, VLMRenderer
             try:
@@ -734,7 +765,7 @@ class GLRenderer:
                     self.warnings.append(msg)
                 shader = BUILTIN["builtin:plasma"]
         inst = self.instance(shader)
-        inst.draw(max(t, 0.0), slot)
+        inst.draw(max(t, 0.0), slot, clock, audio_t if clock is not None else None)
 
     def update_audio(self, t: float):
         if t != self.last_t:
@@ -1058,6 +1089,7 @@ class Segment:
     vspeed: float = 1.0          # playback speed of the video (studio clips)
     vloop: bool = False          # loop a clip that is shorter than its segment
     trans: dict | None = None    # this segment's own transition settings (into it); None = the default
+    clock: object = None         # songclock.SongClock: what its song is doing, for the visuals (None: a steady beat)
 
     def key(self) -> str:
         return f"v:{self.uid}" if self.video else self.shader
@@ -1084,6 +1116,7 @@ class FrameComposer:
                  shaders: ShaderLibrary, bpm: float = 0.0):
         self.segments, self.seconds, self.vs, self.bpm = segments, seconds, vs, float(bpm or 0.0)
         self.starts = [sg.start for sg in segments]
+        self.clocks = [sg.clock for sg in segments]
         self.shader_of = [shaders.get(sg.shader) or BUILTIN["builtin:plasma"] for sg in segments]
         self.single = vs.mode == "single"
         self.overlay = bool(vs.show_overlay) and prefs.overlay_enabled()     # per-video AND the app-wide switch
@@ -1103,7 +1136,20 @@ class FrameComposer:
         sg = self.segments[i]
         if sg.video and r.draw_video(sg.video, sg.video_time(t), slot, sg.vloop):
             return
-        r.draw_shader(self.shader_of[i], t if self.single else t - self.starts[i], k, slot, audio_t=t)
+        r.draw_shader(self.shader_of[i], t if self.single else t - self.starts[i], k, slot, audio_t=t,
+                      clock=self.clock_at(i, t))
+
+    def clock_at(self, i: int, t: float):
+        """The music under segment i at mix time t (in "one visual" mode: whichever song is playing then)."""
+        from . import songclock
+        if self.single and self.clocks:
+            j = 0
+            for n, c in enumerate(self.clocks):
+                if c is not None and c.start <= t:
+                    j = n
+            return self.clocks[j]
+        c = self.clocks[i] if i < len(self.clocks) else None
+        return c or songclock.SongClock.plain(self.bpm or 120.0, self.starts[i] if i < len(self.starts) else 0.0, i)
 
     def draw(self, r: "GLRenderer", t: float, k: int) -> bytes:
         vs, segs = self.vs, self.segments
@@ -1243,6 +1289,8 @@ def build_mix_segments(plan: MixPlan, lib: dict, paths: dict, vs: VideoSettings,
             covers[t.song_id] = cover
         an = lib[t.song_id]
         seg = Segment(t.uid, st, sid, an.artist, an.title, covers[t.song_id], trans=vs.transitions.get(t.uid))
+        from . import songclock
+        seg.clock = songclock.SongClock(an, slot.start / SR, slot.curve, len(segs), plan.master_bpm)
         if isinstance(sid, str) and sid.startswith("@clip:"):
             seg.video, seg.vloop = sid[6:], True
         elif vs.use_video and path and audio_io.is_video_file(path) and not (
