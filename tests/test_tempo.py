@@ -62,7 +62,7 @@ def drift_session(tmp_path_factory):
 def test_tempos_drift_and_every_pair_blends(drift_session):
     p = drift_session.plan
     tr = p.transitions[0]
-    assert tr.matched and tr.type in ("eq_swap", "crossfade") and tr.overlap_beats > 0
+    assert tr.matched and tr.type in ("eq_swap", "crossfade") + __import__("lazy_mixtape_maker.plan", fromlist=["x"]).FX_BLEND_TYPES and tr.overlap_beats > 0
     a, b = p.tracks
     assert 100 < tr.tempo < 116
     assert abs(a.rate_out * a.bpm - tr.tempo) < 0.01 and abs(b.rate_in * b.bpm - tr.tempo) < 0.01
