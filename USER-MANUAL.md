@@ -210,6 +210,7 @@ Drag songs in the **Songs in the mix** list, or use the bold **up / down arrow**
 ### Visual tab
 Pick the visual for the selected song (used in video export). See [Making a video](#10-making-a-video).
 
+- The list starts with **✦ Let the app choose** (showing what it picked). Anything else in the list is your choice for this song: **New mix** and **Generate mix** keep it on the song (as they do its video clip and **Video shape**), and only the songs left to the app get new visuals. Pick **✦ Let the app choose** to hand a song back to the app.
 - The picture shows the visual, or a frame a second into a video clip (or into the song's own video).
 - **▶ Live preview** plays it: the visual moving on its own (no transitions, at a small size), or the clip running. **❚❚ Stop preview** stops it; it also stops when you leave the tab.
 
@@ -309,9 +310,14 @@ Settings are in the **Visuals** tab at the bottom:
 
 ### Video files in a mix
 
-Add video files (mp4, mkv, mov, webm, avi, m4v) like any song. Their sound is mixed and beat-matched as usual (and split into stems: the app takes the sound out for the stem engine), and **in the exported video the file's own picture is shown instead of a visual**, following the same tempo changes as the sound. Songs that are plain audio keep getting visuals, so you can mix both kinds. In **Video transitions → Default transition** the option **Use video files as the picture** turns this off. In the **Visual** tab, the list of a video song starts with **▶ This song's own video**: pick any visual to show that instead of the video, and pick **▶ This song's own video** to switch back. A clip you chose with **Use a video clip…** is remembered the same way (**▶ Video clip: …**), so you can try a visual and go back. In the **Visual** tab, **Use a video clip…** shows any video file (looped) while a song plays.
+Add video files (mp4, mkv, mov, webm, avi, m4v) like any song. Their sound is mixed and beat-matched as usual (and split into stems: the app takes the sound out for the stem engine), and **in the exported video the file's own picture is shown instead of a visual**, following the same tempo changes as the sound. Songs that are plain audio keep getting visuals, so you can mix both kinds. In **Video transitions → Default transition** the option **Use video files as the picture** turns this off. In the **Visual** tab, the list of a video song starts with **▶ This song's own video**: pick any visual to show that instead of the video, and pick **▶ This song's own video** to switch back. A clip you chose with **Use a video clip…** is remembered the same way (**▶ Video clip: …**), so you can try a visual and go back. In the **Visual** tab, **Use a video clip…** shows any video file (looped) while a song plays. The clip plays at the song's speed in the mix and from the song's own place in time (a clip at 1:00 when the song is at 1:00), the way a video song's own picture does, so a music video of the song stays in sync with it even when the mix speeds it up or slows it down.
 
-**Portrait videos** (filmed upright on a phone, or square) are shown whole, in the middle of the picture, over a zoomed-in, blurred copy of themselves that fills the rest of the frame, the way phones and TV news show them. That goes for clips and for video songs, in the preview and in the exported video. A phone video stored on its side with a note to turn it is turned upright first. Landscape videos fill the picture as before.
+**Videos of another shape.** A video file that isn't the shape of your video (a phone video filmed upright, a square one, an old 4:3 TV recording, an ultra-wide 21:9 film) can be shown two ways:
+
+- **Blurred background** (the default): the whole video, in the middle of the picture, over a zoomed-in, blurred copy of itself that fills the rest of the frame, the way phones and TV news show them. An ultra-wide video gets the blurred copy above and below it.
+- **Fill the frame**: zoomed in until it fills the picture, the parts that don't fit cut off.
+
+Choose the default for the whole video under **Videos of another shape** in the Video settings (in the Visualization Studio too), and for one song in its **Visual tab** (**Video shape**, shown when the song has a clip or is a video) or, in the Studio, under the clip's settings (**Shape**). **Same as the whole video** follows the default. It applies to clips and video songs, in the Visual tab, the preview and the exported video. A video already the right shape just fills the picture either way, and a phone video stored on its side with a note to turn it is turned upright first.
 
 ### Video transitions
 

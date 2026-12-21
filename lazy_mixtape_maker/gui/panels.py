@@ -589,7 +589,7 @@ class EffectsTab(_Tab):
         self.state.select(i, None)
 
 
-def _video_still(path: str, w: int, h: int, t: float = 1.0):
+def _video_still(path: str, w: int, h: int, t: float = 1.0, fit: str = "blur"):
     """A frame of a video (fitted like the exported video, portrait ones over their blurred copy), read with
     ffmpeg: no OpenGL needed. None if it can't be read."""
     import subprocess
@@ -599,7 +599,7 @@ def _video_still(path: str, w: int, h: int, t: float = 1.0):
     for at in (t, 0.0):
         try:
             out = subprocess.run([audio_io.ffmpeg(), "-v", "error", "-ss", f"{at:.3f}", "-i", str(path),
-                                  "-frames:v", "1", "-filter_complex", fit_filter(path, w, h, 30),
+                                  "-frames:v", "1", "-filter_complex", fit_filter(path, w, h, 30, fit),
                                   "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                                  capture_output=True, timeout=30, **audio_io._no_window()).stdout
         except (OSError, subprocess.SubprocessError):
@@ -626,6 +626,13 @@ class TrackVisualTab(_Tab):
         self.b_clip.setToolTip("Show a video file (looped) instead of a visual while this song plays")
         clip.addWidget(self.b_clip); clip.addStretch(1)
         lay.addLayout(clip)
+        from .fit import video_fit_combo
+        fitrow = QHBoxLayout()
+        self.fit_label = QLabel("Video shape:")
+        self.fit = video_fit_combo(per_song=True)
+        fitrow.addWidget(self.fit_label); fitrow.addWidget(self.fit, 1)
+        lay.addLayout(fitrow)
+        self.fit.activated.connect(self._choose_fit)
         from .fit import FitImage
         self.pic = FitImage(QSize(320, 180))          # (as big as there's room for, up to 480 x 270)
         self.pic.setMaximumSize(QSize(480, 270))
@@ -675,6 +682,10 @@ class TrackVisualTab(_Tab):
         cur = self._resolved()[self.idx()] if t is not None and self.idx() < len(self._resolved()) else ""
         if str(cur).startswith("@clip:"):
             remembered = cur[6:]
+        pick = self.state.shaders.get(cur) if cur else None
+        self.combo.addItem("✦ Let the app choose" + (f" (now: {pick.name})" if pick is not None and t is not None
+                                                     and t.uid not in self.state.video.assignments
+                                                     and not (path and is_video_file(path)) else ""), "@auto")
         if remembered:
             self.combo.addItem("▶ Video clip: " + Path(remembered).name, "@clip:" + remembered)
         if path and is_video_file(path):
@@ -692,9 +703,18 @@ class TrackVisualTab(_Tab):
         own_video = bool(self.state.video.use_video and path and is_video_file(path)
                          and not (self.state.video.mode == "per_song" and self.state.video.assignments.get(t.uid)))
         self.combo.blockSignals(True)
-        self.combo.setCurrentIndex(max(0, self.combo.findData("@video" if own_video else sid)))
+        chosen = self.state.video.mode == "per_song" and t.uid in self.state.video.assignments
+        self.combo.setCurrentIndex(max(0, self.combo.findData("@video" if own_video else sid if chosen else "@auto")))
         self.combo.blockSignals(False)
         sh = self.state.shaders.get(sid)
+        is_vid = str(sid).startswith("@clip:") or own_video
+        self.fit_label.setVisible(is_vid)
+        self.fit.setVisible(is_vid)
+        if is_vid:
+            own = self.state.video.fits.get(t.uid)
+            self.fit.setItemText(0, "Same as the whole video ("
+                                 + ("blurred background" if self.state.video.fit_for(None) == "blur" else "fill the frame") + ")")
+            self.fit.setCurrentIndex(max(0, self.fit.findData(own)) if own else 0)
         if str(sid).startswith("@clip:"):
             self.head.setText(self.head.text() + f"<br>Video clip: <b>{Path(sid[6:]).name}</b>")
             self._still(("clip", sid[6:]))
@@ -743,6 +763,10 @@ class TrackVisualTab(_Tab):
             self._worker.start()
         return self._worker
 
+    def _fit_now(self) -> str:
+        t = self.state.selected_track()
+        return self.state.video.fit_for(t.uid if t is not None else None)
+
     def _clock(self):
         """The selected song's music, from its start (so the preview's visual follows its beat and sections)."""
         from ..songclock import SongClock
@@ -751,7 +775,7 @@ class TrackVisualTab(_Tab):
         return SongClock(an, 0.0, None, self.idx()) if an is not None else None
 
     @staticmethod
-    def _job(target, t, k, clock=None):
+    def _job(target, t, k, clock=None, fit="blur"):
         kind, what = target
 
         def job(r):
@@ -762,7 +786,7 @@ class TrackVisualTab(_Tab):
                 r.last_t = -1.0
                 r.update_audio(t)
                 r.draw_shader(what, t, k, 0, audio_t=t, clock=clock)
-            elif not r.draw_video(what, t, 0, loop=True):
+            elif not r.draw_video(what, t, 0, loop=True, fit=fit):
                 raise RuntimeError(f"Couldn't read the video {Path(what).name}")
             return r.composite(0.0)
         return job
@@ -778,8 +802,9 @@ class TrackVisualTab(_Tab):
         if target[0] in ("clip", "video"):                 # (read straight from the file: works without OpenGL)
             import threading
             path = str(target[1])
+            fit = self._fit_now()
             def read():
-                img = _video_still(path, 320, 180)
+                img = _video_still(path, 320, 180, fit=fit)
                 try:
                     self._still_ready.emit(img, target)
                 except RuntimeError:                       # (the window closed meanwhile)
@@ -821,7 +846,8 @@ class TrackVisualTab(_Tab):
         if target is None or not self.isVisible():
             return
         self._live_k += 1
-        self._worker.submit(self._job(target, time.monotonic() - self._live_t0, self._live_k, self._clock()),
+        self._worker.submit(self._job(target, time.monotonic() - self._live_t0, self._live_k, self._clock(),
+                                      self._fit_now()),
                             "live")
 
     def hideEvent(self, e):
@@ -835,6 +861,21 @@ class TrackVisualTab(_Tab):
             self._worker.stop()
             self._worker.wait(3000)
             self._worker = None
+
+    def _choose_fit(self, _):
+        t = self.state.selected_track()
+        if t is None:
+            return
+        f, uid = self.fit.currentData(), t.uid
+
+        def fn(v):
+            if f:
+                v.fits[uid] = f
+            else:
+                v.fits.pop(uid, None)
+        self.state.edit_video(fn)
+        self._still_for = None                         # (shows the new shape)
+        self.refresh()
 
     def _choose_clip(self):
         if self.idx() < 0:
@@ -850,7 +891,7 @@ class TrackVisualTab(_Tab):
         self._assign(self.combo.currentData())
 
     def _assign(self, sid):
-        if sid is None:
+        if sid is None or (sid == "@auto" and self.state.video.mode != "per_song"):
             return
         res = self._resolved()
         i = self.idx()
@@ -860,10 +901,13 @@ class TrackVisualTab(_Tab):
 
         def fn(v):
             if v.mode != "per_song":
+                # everyone else keeps the visual the app gave them (still the app's pick: a new mix re-picks it);
                 # video songs keep showing their own video unless you pick something for them
-                v.assignments = {u: s for u, s in zip(uids, res) if u not in vids}
+                v.auto_picks = {u: s for u, s in zip(uids, res) if u not in vids}
                 v.mode = "per_song"
-            if sid == "@video":                         # back to the song's own video: no visual assigned
+            if sid == "@auto":                          # back to the app's choice
+                v.assignments.pop(uids[i], None)
+            elif sid == "@video":                         # back to the song's own video: no visual assigned
                 v.assignments.pop(uids[i], None)
                 v.use_video = True
             else:
@@ -997,8 +1041,11 @@ class VisualsPanel(QWidget):
         for v in (24, 30, 60):
             self.fps.addItem(f"{v} fps", v)
         self.overlay = QCheckBox("Show cover art, artist and title (lower left)")
+        from .fit import video_fit_combo
+        self.vfit = video_fit_combo()
         f2.addRow("Size", self.res)
         f2.addRow("Frame rate", self.fps)
+        f2.addRow("Videos of another shape", self.vfit)
         form.addLayout(f2)
         form.addWidget(self.overlay)
         form.addStretch(1)
@@ -1015,6 +1062,8 @@ class VisualsPanel(QWidget):
         self.res.currentIndexChanged.connect(self._size)
         self.fps.currentIndexChanged.connect(self._fps)
         self.overlay.toggled.connect(lambda c: None if self._busy else state.edit_video(lambda v: setattr(v, "show_overlay", c)))
+        self.vfit.activated.connect(lambda _: None if self._busy else state.edit_video(
+            lambda v: setattr(v, "video_fit", self.vfit.currentData())))
         thumbs.updated.connect(self._thumb)
         state.changed.connect(self.refresh)
         state.library_changed.connect(self.rebuild)
@@ -1059,6 +1108,7 @@ class VisualsPanel(QWidget):
         self.res.setCurrentIndex(max(0, self.res.findData(f"{v.width}x{v.height}")))
         self.fps.setCurrentIndex(max(0, self.fps.findData(v.fps)))
         self.overlay.setChecked(v.show_overlay)
+        self.vfit.setCurrentIndex(max(0, self.vfit.findData(v.video_fit)))
         self._busy = False
 
     def _mode(self, btn, checked):

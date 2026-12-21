@@ -397,6 +397,9 @@ class StudioWindow(TaskMixin, QMainWindow):
                                "previous one, so it mixes in and out like the visuals do.\n"
                                "Off: the clip plays once and its last frame stays until the song ends.")
         cf.addRow(self.c_loop)
+        from .fit import video_fit_combo
+        self.c_fit = video_fit_combo(per_song=True)
+        cf.addRow("Shape", self.c_fit)
         cl.addLayout(cf)
         mute = QLabel("The video's own sound is muted: only your music is heard.")
         mute.setStyleSheet("color:#8b93a1")
@@ -436,7 +439,10 @@ class StudioWindow(TaskMixin, QMainWindow):
         for v in (24, 30, 60):
             self.fps.addItem(f"{v} fps", v)
         self.overlay = QCheckBox("Show cover art, artist and title (lower left)")
+        from .fit import video_fit_combo
+        self.vfit = video_fit_combo()
         f2.addRow("Visual blend", self.blend); f2.addRow("Size", self.res); f2.addRow("Frame rate", self.fps)
+        f2.addRow("Videos of another shape", self.vfit)
         vl.addLayout(f2)
         vl.addWidget(self.overlay)
         self.overlay_note = QLabel()
@@ -518,6 +524,7 @@ class StudioWindow(TaskMixin, QMainWindow):
         self.c_start.editingFinished.connect(lambda: self._clip_set(start=self.c_start.value()))
         self.c_speed.editingFinished.connect(lambda: self._clip_set(speed=self.c_speed.value()))
         self.c_loop.toggled.connect(lambda c: self._clip_set(loop=c))
+        self.c_fit.activated.connect(lambda _: self._fit_set(self.c_fit.currentData()))
         for b in self.c_nudges:
             b.clicked.connect(lambda _=False, b=b: self._clip_set(start=round(self.c_start.value() + b.property("ds"), 3)))
         for b in self.c_snudges:
@@ -537,6 +544,7 @@ class StudioWindow(TaskMixin, QMainWindow):
         self.res.activated.connect(lambda _: self._video(width=int(self.res.currentData().split("x")[0]), height=int(self.res.currentData().split("x")[1])))
         self.fps.activated.connect(lambda _: self._video(fps=self.fps.currentData()))
         self.overlay.toggled.connect(lambda c: None if self._busy else self._video(show_overlay=c))
+        self.vfit.activated.connect(lambda _: self._video(video_fit=self.vfit.currentData()))
         self.library.changed.connect(self._library_changed)
         self.library.use_clicked.connect(lambda sid: self._video(single_shader=sid, mode="single"))
 
@@ -891,6 +899,19 @@ class StudioWindow(TaskMixin, QMainWindow):
 
         self.run_task("Lining the video up with the music…", job, done)
 
+    def _fit_set(self, f):
+        if self._busy or not self.sel:
+            return
+        uid = self.sel
+
+        def fn(p):
+            if f:
+                p.video.fits[uid] = f
+            else:
+                p.video.fits.pop(uid, None)
+        self._edit(fn)
+        self._after()
+
     def _clip_set(self, **fields):
         if self._busy or not self.sel:
             return
@@ -1047,6 +1068,10 @@ class StudioWindow(TaskMixin, QMainWindow):
                     self.c_start.setValue(float(m.clip.get("start", m.time)))
                     self.c_speed.setValue(float(m.clip.get("speed", 1.0)))
                     self.c_loop.setChecked(bool(m.clip.get("loop")))
+                    own = self.project.video.fits.get(m.uid)
+                    self.c_fit.setItemText(0, "Same as the whole video (" + (
+                        "blurred background" if self.project.video.fit_for(None) == "blur" else "fill the frame") + ")")
+                    self.c_fit.setCurrentIndex(max(0, self.c_fit.findData(own)) if own else 0)
                     self.c_note.setText(self._clip_notes.get(m.uid, "") if st.clip_active(m) else
                                         "Not shown right now: a visual is chosen for this song. Pick “▶ Video” in the Visual list to use it again.")
                 self.f_visual_note.setText(lab if lab.startswith(("Source video", "Clip:", "Video:")) else "")
@@ -1068,6 +1093,7 @@ class StudioWindow(TaskMixin, QMainWindow):
             self.res.setCurrentIndex(max(0, self.res.findData(f"{v.width}x{v.height}")))
             self.fps.setCurrentIndex(max(0, self.fps.findData(v.fps)))
             self.overlay.setChecked(v.show_overlay)
+            self.vfit.setCurrentIndex(max(0, self.vfit.findData(v.video_fit)))
             self.overlay_note.setText("" if prefs.overlay_enabled() else
                                       "The card is switched off for every video in the main window's Settings menu.")
             for a in (self.a_save, self.a_save_as, self.a_cue_out, self.a_export, self.a_play, self.a_mark, self.a_cue):

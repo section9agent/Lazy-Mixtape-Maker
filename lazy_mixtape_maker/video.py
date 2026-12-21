@@ -37,7 +37,9 @@ class Cancelled(RuntimeError):
 class VideoSettings:
     mode: str = "auto"
     single_shader: str = "builtin:plasma"
-    assignments: dict[str, str] = field(default_factory=dict)   # track uid -> shader id (per_song)
+    assignments: dict[str, str] = field(default_factory=dict)   # track uid -> shader id you chose (per_song)
+    auto_picks: dict[str, str] = field(default_factory=dict)    # track uid -> the app's pick, kept as it was when
+                                                                # you switched to "I choose per song" (a new mix re-picks)
     clips: dict[str, str] = field(default_factory=dict)         # track uid -> the video clip last chosen for it (to switch back to)
     width: int = 1280
     height: int = 720
@@ -49,11 +51,19 @@ class VideoSettings:
     transitions: dict[str, dict] = field(default_factory=dict)   # incoming track / marker uid -> its own settings
     use_video: bool = True           # video files in the mix / studio supply the picture instead of a visual
     visual_source: str = "all"       # what the app picks from: all | shadertoy | milkdrop | jaguar
+    video_fit: str = "blur"          # video files that aren't the video's shape: "blur" (whole, over a blurred,
+                                     # zoomed-in copy of itself) or "fill" (zoomed in to fill it, the edges cut off)
+    fits: dict[str, str] = field(default_factory=dict)   # track uid -> its own choice of the above
     crf: int = 18                    # x264 quality (lower = better)
     preset: str = "medium"           # x264 speed preset
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    def fit_for(self, uid: str | None) -> str:
+        """How the video shown for track (or studio marker) `uid` fits the frame: "blur" or "fill"."""
+        f = self.fits.get(uid) if uid else None
+        return f if f in FITS else (self.video_fit if self.video_fit in FITS else "blur")
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "VideoSettings":
@@ -125,7 +135,7 @@ def pick_visuals(keys: list[str], energies: list[float | None], vs: VideoSetting
     energy_of = {s.id: _ENERGY_ORDER.get(s.energy, 1) for s in pool}
     out: list[str] = []
     for key, e in zip(keys, energies):
-        fixed = vs.assignments.get(key, "") if vs.mode == "per_song" else ""
+        fixed = (vs.assignments.get(key) or getattr(vs, "auto_picks", {}).get(key, "")) if vs.mode == "per_song" else ""
         if fixed and (shaders.get(fixed) or str(fixed).startswith("@clip:")):
             pick = fixed
         else:
@@ -142,6 +152,27 @@ def pick_visuals(keys: list[str], energies: list[float | None], vs: VideoSetting
         recent.append(pick)
         out.append(pick)
     return out
+
+
+def carry_choices(vs: VideoSettings, old_plan: MixPlan, new_plan: MixPlan) -> None:
+    """After a new mix: the visuals, clips, video shapes and video transitions you chose for songs move to the
+    same songs in the new mix (a song twice keeps its choices in order). What the app picked is picked again."""
+    by_song: dict[str, list[str]] = {}
+    for t in old_plan.tracks:
+        by_song.setdefault(t.song_id, []).append(t.uid)
+    old_uids = {t.uid for t in old_plan.tracks}
+    new_of: dict[str, str] = {}
+    for t in new_plan.tracks:                      # a locked song keeps its own place (and uid)
+        if t.uid in old_uids:
+            new_of[t.uid] = t.uid
+            by_song.get(t.song_id, []).remove(t.uid) if t.uid in by_song.get(t.song_id, []) else None
+    for t in new_plan.tracks:
+        if t.uid not in old_uids and by_song.get(t.song_id):
+            new_of[by_song[t.song_id].pop(0)] = t.uid
+    for name in ("assignments", "clips", "fits", "transitions"):
+        d = getattr(vs, name)
+        setattr(vs, name, {new_of[k]: v for k, v in d.items() if k in new_of})
+    vs.auto_picks = {}
 
 
 def resolve_assignments(plan: MixPlan, lib: dict[str, SongAnalysis], vs: VideoSettings,
@@ -313,12 +344,16 @@ def audio_features(a: "AudioTexture", t: float) -> tuple[float, float]:
 KIND_RHYTHM = {k for k, v in _KIND.items() if v == "rhythm"}
 
 
-def fit_filter(path, w: int, h: int, fps: int) -> str:
-    """ffmpeg filter that fits a video to w x h. A landscape video fills the frame (cropped a little if need be).
-    A portrait (or square) one is shown whole, in the middle, over a zoomed-in, blurred copy of itself that
-    fills the rest of the frame, as phones and TV news show them."""
-    size = audio_io.video_size(path)
-    if size is None or size[0] / max(1, size[1]) >= 1.2 * min(1.0, w / max(1, h)) or w <= h:
+FITS = {"blur": "Blurred background (shows the whole video)", "fill": "Fill the frame (cuts the edges off)"}
+
+
+def fit_filter(path, w: int, h: int, fps: int, fit: str = "blur") -> str:
+    """ffmpeg filter that fits a video to w x h. A video the frame's shape just fills it. Any other shape (portrait,
+    square, 4:3, ultra-wide...) is, with fit "blur", shown whole in the middle over a zoomed-in, blurred copy of
+    itself that fills the rest of the frame, as phones and TV news show them; with fit "fill", zoomed in until it
+    fills the frame, the edges that don't fit cut off."""
+    size = audio_io.video_size(path) if fit != "fill" else None
+    if size is None or abs(math.log((size[0] / max(1, size[1])) / (w / max(1, h)))) < 0.03:
         return f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
     bw, bh = max(2, w // 4 // 2 * 2), max(2, h // 4 // 2 * 2)       # (the blur is done small: quick, and softer)
     r = max(2, min(bw, bh) // 10)
@@ -335,8 +370,8 @@ class VideoSource:
 
     FPS = 30
 
-    def __init__(self, path, w: int, h: int, loop: bool = False):
-        self.path, self.w, self.h, self.loop = str(path), int(w), int(h), loop
+    def __init__(self, path, w: int, h: int, loop: bool = False, fit: str = "blur"):
+        self.path, self.w, self.h, self.loop, self.fit = str(path), int(w), int(h), loop, fit
         self.proc = None
         self.starts = 0            # how many times decoding (re)started - a loop plays on without restarting
         self.t_cur = -1.0          # source time of self.frame
@@ -363,7 +398,7 @@ class VideoSource:
         ss = (at % self.duration) if looping else max(0.0, at)
         cmd = [audio_io.ffmpeg(), "-v", "error", "-nostdin"] + (["-stream_loop", "-1"] if looping else []) + [
                "-ss", f"{ss:.3f}", "-i", self.path, "-an",
-               "-vf", fit_filter(self.path, self.w, self.h, self.FPS), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+               "-vf", fit_filter(self.path, self.w, self.h, self.FPS, self.fit), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * 12)
         self.t_cur, self.eof = (at if looping else max(0.0, at)) - 1.0 / self.FPS, False
         self._advance(1)
@@ -772,12 +807,13 @@ class GLRenderer:
             self.audio_tex.write(self.audio.at(t).tobytes())
             self.last_t = t
 
-    def draw_video(self, path: str, src_time: float, slot: int, loop: bool = False) -> bool:
-        """Put the video frame at `src_time` into scene `slot` (False if the file can't be read)."""
-        key = (path, loop, slot)                 # (one per side of a cross-fade: the same clip on two songs)
+    def draw_video(self, path: str, src_time: float, slot: int, loop: bool = False, fit: str = "blur") -> bool:
+        """Put the video frame at `src_time` into scene `slot` (False if the file can't be read). fit: how a video
+        of another shape fills the frame (see fit_filter)."""
+        key = (path, loop, slot, fit)            # (one per side of a cross-fade: the same clip on two songs)
         vs = self.videos.get(key)
         if vs is None:
-            vs = self.videos[key] = VideoSource(path, self.w, self.h, loop)
+            vs = self.videos[key] = VideoSource(path, self.w, self.h, loop, fit)
         fr = vs.frame_at(src_time)
         if fr is None:
             self.warnings.append(f"Couldn't read the video {Path(path).name}; a visual is shown instead.") \
@@ -1088,6 +1124,7 @@ class Segment:
     vcurve: object = None        # tempo curve of the song (mixes): video time = vcurve.src_time(t - start)
     vspeed: float = 1.0          # playback speed of the video (studio clips)
     vloop: bool = False          # loop a clip that is shorter than its segment
+    vfit: str = "blur"           # how a video of another shape fits the frame (see fit_filter)
     trans: dict | None = None    # this segment's own transition settings (into it); None = the default
     clock: object = None         # songclock.SongClock: what its song is doing, for the visuals (None: a steady beat)
 
@@ -1134,7 +1171,7 @@ class FrameComposer:
 
     def _scene(self, r: "GLRenderer", i: int, t: float, k: int, slot: int):
         sg = self.segments[i]
-        if sg.video and r.draw_video(sg.video, sg.video_time(t), slot, sg.vloop):
+        if sg.video and r.draw_video(sg.video, sg.video_time(t), slot, sg.vloop, sg.vfit):
             return
         r.draw_shader(self.shader_of[i], t if self.single else t - self.starts[i], k, slot, audio_t=t,
                       clock=self.clock_at(i, t))
@@ -1291,8 +1328,10 @@ def build_mix_segments(plan: MixPlan, lib: dict, paths: dict, vs: VideoSettings,
         seg = Segment(t.uid, st, sid, an.artist, an.title, covers[t.song_id], trans=vs.transitions.get(t.uid))
         from . import songclock
         seg.clock = songclock.SongClock(an, slot.start / SR, slot.curve, len(segs), plan.master_bpm)
+        seg.vfit = vs.fit_for(t.uid)
         if isinstance(sid, str) and sid.startswith("@clip:"):
-            seg.video, seg.vloop = sid[6:], True
+            # a clip follows the song's speed (and its place in the song), so a music video stays in sync with it
+            seg.video, seg.vloop, seg.vcurve = sid[6:], True, slot.curve
         elif vs.use_video and path and audio_io.is_video_file(path) and not (
                 vs.mode == "per_song" and vs.assignments.get(t.uid)):
             seg.video, seg.vcurve = path, slot.curve          # the song's own video follows its tempo changes

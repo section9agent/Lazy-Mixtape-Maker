@@ -323,7 +323,8 @@ class AppState(QObject):
             self.session.plan = planmod.plan_mix(library, ids, settings, keep=plan)
             for t in self.session.plan.tracks:
                 t.no_vocals = t.no_vocals if t.uid in locked else t.song_id in novox
-            self.video.assignments = {k: v for k, v in self.video.assignments.items() if k in locked}
+            from ..video import carry_choices
+            carry_choices(self.video, plan, self.session.plan)   # (your visuals stay; the app's are picked again)
 
         self.edit(fn)
         self.sel, self.sel_fx = -1, None

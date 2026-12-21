@@ -136,3 +136,20 @@ class FitImage(QWidget):
             p.setPen(self.palette().placeholderText().color())
             p.drawText(self.rect().adjusted(8, 8, -8, -8), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                        self._text)
+
+
+def video_fit_combo(per_song: bool = False):
+    """A choice of how video files of another shape (portrait, square, 4:3, ultra-wide...) fill the video's frame.
+    per_song: starts with "the same as the whole video" (data None)."""
+    from PySide6.QtWidgets import QComboBox
+    from ..video import FITS
+    c = QComboBox()
+    if per_song:
+        c.addItem("Same as the whole video", None)
+    for k, label in FITS.items():
+        c.addItem(label, k)
+    c.setToolTip("For a video that isn't the video's shape (a phone video, a square or 4:3 one, an ultra-wide one):\n"
+                 "Blurred background: the whole video, in the middle, over a zoomed-in, blurred copy of itself that "
+                 "fills the rest of the frame.\nFill the frame: zoomed in until it fills the frame; the parts that "
+                 "don't fit are cut off.\nA video the frame's shape just fills it either way.")
+    return c

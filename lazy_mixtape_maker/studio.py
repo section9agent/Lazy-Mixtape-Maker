@@ -437,6 +437,7 @@ def build_segments(p: StudioProject, shaders: ShaderLibrary, seconds: float,
         else:
             cover = m.cover if m.cover and Path(m.cover).is_file() else (file_cover if m.uid == "open" else None)
         seg = Segment(m.uid, t, sid, m.artist, m.title, cover, trans=vs.transitions.get(m.uid))
+        seg.vfit = vs.fit_for(m.uid)
         if clip_active(m):
             sp = float(m.clip.get("speed", 1.0)) or 1.0
             seg.video, seg.vspeed, seg.vloop = m.clip["path"], sp, bool(m.clip.get("loop"))

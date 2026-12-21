@@ -57,13 +57,13 @@ def test_mix_can_switch_between_a_shader_and_the_songs_video(app, tmp_path):
     tab = w.inspector.vis_tab
     tab._refresh()
     datas = [tab.combo.itemData(i) for i in range(tab.combo.count())]
-    assert datas[0] == "@video" and tab.combo.currentData() == "@video"           # the video is what plays, and is listed
+    assert datas[:2] == ["@auto", "@video"] and tab.combo.currentData() == "@video"           # the video is what plays, and is listed
     assert _seg_videos(w)[vi] and _seg_videos(w)[vi].endswith(".mp4")
     shader = s.shaders.all()[1].id
     tab._assign(shader)                                                          # a shader instead of the video
     assert _seg_videos(w)[vi] is None and s.video.assignments[uid] == shader
     tab._refresh()
-    assert tab.combo.currentData() == shader and tab.combo.itemData(0) == "@video"
+    assert tab.combo.currentData() == shader and tab.combo.itemData(1) == "@video"
     tab._assign("@video")                                                        # and back
     assert uid not in s.video.assignments and _seg_videos(w)[vi].endswith(".mp4")
     s.undo()
@@ -386,4 +386,39 @@ def test_zoom_keeps_the_playhead_in_place(app, tmp_path):
         on_screen = t * tl.pps + 20 - sb.value()
         assert abs(on_screen - before) < 3 or sb.value() in (0, sb.maximum()), (tl.pps, on_screen, before)
     w.state.dirty = False
+    w.close()
+
+
+def test_a_new_mix_keeps_the_visuals_you_chose_and_clips_follow_the_song(app, tmp_path):
+    """Visuals, clips and video shapes you picked stay on their songs through a new mix; only the ones left to
+    the app are picked again. A clip on a song plays at the song's speed, from the song's place."""
+    w, d = _mix_window(tmp_path)
+    s = w.state
+    tab = w.inspector.vis_tab
+    plain = next(i for i, t in enumerate(s.plan.tracks) if s.lib[t.song_id].title == "plain")
+    one = next(i for i, t in enumerate(s.plan.tracks) if s.lib[t.song_id].title == "one")
+    shader = s.shaders.all()[2].id
+    s.select(plain)
+    tab._assign(shader)                                       # chosen by hand
+    clip = str(d / "C - clip.mp4")
+    s.select(one)
+    tab._assign("@clip:" + clip)                             # a clip by hand
+    s.video.fits[s.plan.tracks[one].uid] = "fill"
+    old_auto = dict(s.video.auto_picks)
+    assert old_auto and len(s.video.assignments) == 2         # only the two chosen by hand
+    s.select(next(i for i in range(len(s.plan.tracks)) if i not in (plain, one)))
+    tab._refresh()
+    assert tab.combo.currentData() in ("@auto", "@video")
+    ids = [t.song_id for t in s.plan.tracks]
+    s.generate(MixSettings(seed=7, overlap_bars=2), ids)
+    by_title = {s.lib[t.song_id].title: t.uid for t in s.plan.tracks}
+    assert s.video.assignments[by_title["plain"]] == shader
+    assert s.video.assignments[by_title["one"]] == "@clip:" + clip and s.video.fits[by_title["one"]] == "fill"
+    assert not s.video.auto_picks                              # the app picks those again
+    segs, _ = build_mix_segments(s.plan, s.lib, s.paths, s.video, s.shaders, w.tmp, 60.0)
+    sg = next(x for x in segs if x.uid == by_title["one"])
+    assert sg.video == clip and sg.vcurve is not None and sg.vloop and sg.vfit == "fill"
+    u = 3.0
+    assert sg.video_time(sg.start + u) == pytest.approx(float(sg.vcurve.src_time(u)))   # the song's own time
+    s.dirty = False
     w.close()

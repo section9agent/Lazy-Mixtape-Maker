@@ -432,3 +432,39 @@ def test_portrait_videos_sit_on_a_blurred_copy_of_themselves(tmp_path):
     middle, side = fr[90, 160], fr[90, 10]
     assert middle[0] > 200 and middle[1] < 40                      # the clip itself, whole, in the middle
     assert 100 < side[0] < 235 and side[1] < 60                     # the sides: its colour, darkened (not black)
+
+
+def test_any_other_shape_gets_the_blurred_background_or_fills_the_frame(tmp_path):
+    """Not just portrait: square, 4:3 and ultra-wide videos are shown whole over a blurred copy of themselves (the
+    default), or, when chosen, zoomed in to fill the frame. A video the frame's shape just fills it."""
+    import subprocess
+
+    from lazy_mixtape_maker import audio_io
+    from lazy_mixtape_maker.video import VideoSettings, VideoSource, fit_filter
+    ff = audio_io.ffmpeg()
+    files = {}
+    for name, size in (("four3", "480x360"), ("square", "360x360"), ("wide", "840x360"), ("hd", "640x360")):
+        f = files[name] = tmp_path / f"{name}.mp4"
+        subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=red:size={size}:rate=30:duration=2",
+                        "-pix_fmt", "yuv420p", str(f)], check=True)
+    for name in ("four3", "square", "wide"):
+        assert "overlay" in fit_filter(files[name], 320, 180, 30)
+        assert "overlay" not in fit_filter(files[name], 320, 180, 30, "fill")
+    assert "overlay" not in fit_filter(files["hd"], 320, 180, 30)
+    v = VideoSource(files["four3"], 320, 180)
+    fr = np.frombuffer(v.frame_at(0.5), np.uint8).reshape(180, 320, 3).astype(int)
+    v.close()
+    assert fr[90, 160][0] > 200 and 100 < fr[90, 5][0] < 235       # whole in the middle, blurred sides
+    v = VideoSource(files["wide"], 320, 180)
+    fr = np.frombuffer(v.frame_at(0.5), np.uint8).reshape(180, 320, 3).astype(int)
+    v.close()
+    assert fr[90, 160][0] > 200 and 100 < fr[5, 160][0] < 235      # ultra-wide: blurred above and below
+    v = VideoSource(files["four3"], 320, 180, fit="fill")
+    fr = np.frombuffer(v.frame_at(0.5), np.uint8).reshape(180, 320, 3).astype(int)
+    v.close()
+    assert fr[90, 5][0] > 200                                       # filled: the clip right to the edge
+    vs = VideoSettings()
+    assert vs.fit_for("a") == "blur"
+    vs.video_fit, vs.fits = "fill", {"b": "blur"}
+    assert vs.fit_for("a") == "fill" and vs.fit_for("b") == "blur"
+    assert VideoSettings.from_dict(vs.to_dict()).fits == {"b": "blur"}
