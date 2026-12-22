@@ -15,6 +15,14 @@ it uses, so ordinary Shadertoy code is unaffected):
     float iDrop            1 at a drop (a big chorus after something quieter), fading to 0 over four beats
     int   iSongIndex       which song of the mix this is (0 = the first)
 
+and, for visuals that plan ahead (fixed for the whole song, in the song's own time, like iSongTime):
+
+    float iSongBpm         the song's own tempo (it doesn't change with the mix speed)
+    float iFirstBeat       when its first downbeat is, in iSongTime seconds
+    float iDropTimes[8]    when its drops are, in order, in iSongTime seconds (-1 = unused)
+
+LAZY_MIXTAPE_MAKER is defined, so one piece of code can run here and on shadertoy.com (#ifdef).
+
 Visuals that need a mouse or keyboard (games, camera drags) get them played for them, in time with the music
 (see auto_mouse and auto_keys)."""
 from __future__ import annotations
@@ -28,15 +36,19 @@ SECTION_CODES = {"intro": 0, "verse": 1, "chorus": 2, "bridge": 3, "break": 4, "
 
 UNIFORMS = {"iBpm": "float", "iBeat": "float", "iBar": "float", "iSongTime": "float", "iSongLength": "float",
             "iSongProgress": "float", "iSection": "int", "iSectionProgress": "float", "iEnergy": "float",
-            "iDrop": "float", "iSongIndex": "int"}
+            "iDrop": "float", "iSongIndex": "int", "iSongBpm": "float", "iFirstBeat": "float",
+            "iDropTimes": "float"}
+N_DROPS = 8
+ARRAYS = {"iDropTimes": N_DROPS}
 
 
 def declarations(code: str) -> str:
     """Uniform lines for the song uniforms that `code` uses and doesn't declare itself."""
-    out = []
+    out = ["#define LAZY_MIXTAPE_MAKER 1\n"] if re.search(r"\bLAZY_MIXTAPE_MAKER\b", code) else []
     for name, typ in UNIFORMS.items():
         if re.search(rf"\b{name}\b", code) and not re.search(rf"\b(float|int|uint|bool|vec\d)\s+{name}\b", code):
-            out.append(f"uniform {typ} {name};\n")
+            size = f"[{ARRAYS[name]}]" if name in ARRAYS else ""
+            out.append(f"uniform {typ} {name}{size};\n")
     return "".join(out)
 
 
@@ -47,17 +59,22 @@ class SongClock:
         self.an, self.start, self.curve, self.index = an, float(start), curve, int(index)
         self.bpm = float(bpm or 120.0)
         self._drops: list[float] = []
+        jumps: list[tuple[float, float]] = []                    # (how big the drop is, when)
         self._energy = None
         if an is not None:
             secs = list(getattr(an, "sections", None) or [])
             for prev, s in zip(secs, secs[1:]):
                 if s.label == "chorus" and (prev.label != "chorus" and s.energy >= prev.energy + 0.12):
                     self._drops.append(float(s.start))
+                    jumps.append((float(s.energy - prev.energy), float(s.start)))
             be = list(getattr(an, "bar_energy", None) or [])
             if be:
                 a = np.asarray(be, dtype=np.float64)
                 lo, hi = float(np.percentile(a, 5)), float(a.max())
                 self._energy = np.clip((a - lo) / max(1e-9, hi - lo), 0.0, 1.0)
+
+        times = sorted(t for _, t in sorted(jumps, reverse=True)[:N_DROPS])     # (the biggest, if there are more)
+        self._drop_times = tuple(times + [-1.0] * (N_DROPS - len(times)))
 
     @classmethod
     def plain(cls, bpm: float = 120.0, start: float = 0.0, index: int = 0) -> "SongClock":
@@ -78,7 +95,8 @@ class SongClock:
             return {"iBpm": self.bpm, "iBeat": beat, "iBar": beat / 4.0, "iSongTime": u, "iSongLength": 0.0,
                     "iSongProgress": 0.0, "iSection": 1, "iSectionProgress": 0.0,
                     "iEnergy": 0.5 + 0.25 * math.sin(beat * math.pi / 16.0), "iDrop": 0.0,
-                    "iSongIndex": self.index}
+                    "iSongIndex": self.index, "iSongBpm": self.bpm, "iFirstBeat": 0.0,
+                    "iDropTimes": self._drop_times}
         s = self.song_time(t)
         rate = float(self.curve.rate_at(s)) if self.curve is not None else 1.0
         bp = float(an.beat_period or 0.5)
@@ -104,7 +122,8 @@ class SongClock:
         return {"iBpm": float(an.bpm) * rate, "iBeat": beat, "iBar": beat / 4.0, "iSongTime": s,
                 "iSongLength": length, "iSongProgress": min(1.0, max(0.0, s / length)) if length else 0.0,
                 "iSection": sec_code, "iSectionProgress": sec_prog, "iEnergy": energy, "iDrop": drop,
-                "iSongIndex": self.index}
+                "iSongIndex": self.index, "iSongBpm": 60.0 / bp, "iFirstBeat": origin + first * bp,
+                "iDropTimes": self._drop_times}
 
 
 # ------------------------------------------------------------------ played-for-you mouse and keyboard

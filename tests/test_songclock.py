@@ -98,3 +98,35 @@ def test_visuals_see_the_music_mouse_and_keys():
         assert tuple(_px(r)[:2]) == (0.0, 0.0)                        # switched off: nothing pressed
     finally:
         r.release()
+
+
+def test_visuals_can_see_the_drops_and_the_beat_grid_ahead():
+    """iSongBpm, iFirstBeat and iDropTimes stay the same all through a song, whatever the mix speed."""
+    from lazy_mixtape_maker.tempo import RateCurve
+    an = song()
+    an.grid_origin = 0.5
+    c = songclock.SongClock(an, 0.0, RateCurve([0.0, 200.0], [1.0, 1.1]))
+    a, b = c.at(5.0), c.at(90.0)
+    for k in ("iSongBpm", "iFirstBeat", "iDropTimes"):
+        assert a[k] == b[k]
+    assert a["iSongBpm"] == 120.0 and a["iFirstBeat"] == 0.5 and a["iDropTimes"] == (48.0,) + (-1.0,) * 7
+    for m in (a, b):                                              # the same beats as iBeat counts
+        assert (m["iSongTime"] - m["iFirstBeat"]) * m["iSongBpm"] / 60 == pytest.approx(m["iBeat"])
+    d = songclock.declarations("#ifdef LAZY_MIXTAPE_MAKER\nfloat f(int i){ return iDropTimes[i]; }\n#endif")
+    assert "#define LAZY_MIXTAPE_MAKER 1" in d and "uniform float iDropTimes[8];" in d
+    from lazy_mixtape_maker.visuals import make_context
+    try:
+        make_context().release()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"no OpenGL available: {e}")
+    from lazy_mixtape_maker.video import GLRenderer
+    r = GLRenderer(32, 18)
+    try:
+        code = """#ifdef LAZY_MIXTAPE_MAKER
+        void mainImage(out vec4 c, in vec2 p){ float x = 0.0; for(int i=0;i<8;i++) x += iDropTimes[i];
+            c = vec4(x / 100.0, iSongBpm / 240.0, iFirstBeat, 1.0); }
+        #endif"""
+        r.draw_shader(Shader("d", "d", code), 1.0, 0, 0, audio_t=5.0, clock=c)
+        assert _px(r) == pytest.approx([0.41, 0.5, 0.5], abs=0.01) and not r.warnings
+    finally:
+        r.release()

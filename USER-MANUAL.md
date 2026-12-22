@@ -435,6 +435,11 @@ It's the same in the preview, the Visual tab and the video. **Settings → Play 
 | `float iEnergy` | How loud and busy this bar is, 0 to 1 |
 | `float iDrop` | 1 at a drop (a big chorus after something quieter), fading to 0 over four beats |
 | `int iSongIndex` | Which song of the mix this is (0 = the first) |
+| `float iSongBpm` | The song's own tempo. Unlike `iBpm` it stays the same all through the song, whatever speed the mix plays it at |
+| `float iFirstBeat` | When the song's first downbeat is, in `iSongTime` seconds |
+| `float iDropTimes[8]` | When the song's drops are, in `iSongTime` seconds, in order; -1 for unused places. For visuals that have to see a drop coming |
+
+`LAZY_MIXTAPE_MAKER` is defined here and not on shadertoy.com, so with `#ifdef LAZY_MIXTAPE_MAKER` one piece of code can run in both places. For beats that have to line up over a whole song, use `iSongTime` with `iSongBpm` and `iFirstBeat`.
 
 They follow the song under each visual: during a blend, the outgoing visual hears the outgoing song and the incoming one the incoming song; in **One visual for the whole video** they follow whichever song is playing. A beat-mapped song gives the exact beats. In the Visualization Studio, and for thumbnails, the visuals get a steady beat at the project's tempo. A small example that flashes on the beat and changes colour with the section:
 

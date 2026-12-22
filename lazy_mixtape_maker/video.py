@@ -622,7 +622,7 @@ class _ShaderInstance:
         _set(prog, "iMouse", self.mouse)
         if self.music is not None and self.uses_song:
             for name, v in self.music.items():
-                _set(prog, name, int(v) if isinstance(v, int) else float(v))
+                _set(prog, name, v if isinstance(v, (int, tuple)) else float(v))
         _set(prog, "iDate", (2026.0, 1.0, 1.0, float(t)))
         _set(prog, "iChannelTime", [float(t)] * 4)
         sizes = self._bind(p, t)
