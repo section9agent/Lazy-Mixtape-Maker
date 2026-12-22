@@ -627,6 +627,8 @@ The app can split a song into four **stems** (drums, bass, vocals and everything
 
 Each song's stems are in a folder of their own inside the project's **stems** folder, named after the song: **Artist - Title - Key - Tempo** (for example *Chrome Lagoon - Neon Arcade Hearts - A minor - 124 BPM*), with the stem files (drums.flac, bass.flac, vocals.flac, other.flac, and guitar.flac and piano.flac for 6 stems) inside. Folders from earlier versions, named by a code, are renamed the next time the mix is opened.
 
+**Songs are only split once.** Before splitting, **Mix > Split songs into stems…** looks in the stems folder and uses every song already split there (it finds a song's folder by the song itself, so renaming or moving the song files doesn't matter). The window says how many songs are already split and how many are new, and only the new ones are split. With **Split into 6 stems** on, songs already split into 4 are kept: they work for everything except the guitar swap, and the window offers a second button, **Redo … in 6 stems**, if you want them done again.
+
 ### The stem transitions
 
 Pick them in the **Transition** tab under *Style*, like any other transition:

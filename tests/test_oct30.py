@@ -422,3 +422,49 @@ def test_a_new_mix_keeps_the_visuals_you_chose_and_clips_follow_the_song(app, tm
     assert sg.video_time(sg.start + u) == pytest.approx(float(sg.vcurve.src_time(u)))   # the song's own time
     s.dirty = False
     w.close()
+
+
+def test_split_uses_the_stems_already_there(app, tmp_path, monkeypatch):
+    """Songs with stems in the stems folder are not split again. With "6 stems" on, songs split into 4 are offered
+    a redo, not redone by themselves."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from lazy_mixtape_maker import stems
+    w, d = _mix_window(tmp_path)
+    s = w.state
+    ids = [t.song_id for t in s.plan.tracks]
+    four = {k: tmp_path / f"{k}.flac" for k in ("bass", "drums", "other", "vocals")}
+    monkeypatch.setattr(stems, "cached", lambda sid: four if sid != ids[0] else None)   # all but one split, in 4
+    monkeypatch.setattr(stems, "six_stems", lambda: True)
+    monkeypatch.setattr(stems, "available", lambda: True)
+    ran, shown = [], []
+    monkeypatch.setattr(w, "run_task", lambda title, job, done: ran.append(job))
+    done_split = []
+    monkeypatch.setattr(stems, "split", lambda path, sid, **kw: done_split.append(sid) or {})
+    monkeypatch.setattr(stems, "lag", lambda *a: None)
+
+    def click(which):
+        def exec_(box):
+            shown.append(box.text())
+            btns = [b for b in box.buttons() if box.buttonRole(b) != QMessageBox.ButtonRole.RejectRole]
+            box_btn = btns[which] if which < len(btns) else box.button(QMessageBox.StandardButton.Cancel)
+            box_btn.click()
+            return 0
+        return exec_
+    monkeypatch.setattr(QMessageBox, "exec", click(0))
+    w.split_stems()
+    assert "already split" in shown[-1] and "4 stems" in shown[-1]
+    ran[-1](lambda *a: None, lambda: False)
+    assert done_split == [ids[0]]                               # only the new one
+    done_split.clear()
+    monkeypatch.setattr(QMessageBox, "exec", click(1))
+    w.split_stems()
+    ran[-1](lambda *a: None, lambda: False)
+    assert done_split == ids                                     # asked for: the new one, then the 4-stem ones again
+    monkeypatch.setattr(stems, "six_stems", lambda: False)
+    monkeypatch.setattr(stems, "cached", lambda sid: four)
+    n = len(ran)
+    w.split_stems()
+    assert len(ran) == n                                         # nothing to do
+    s.dirty = False
+    w.close()

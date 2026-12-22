@@ -282,8 +282,8 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.a_six.setCheckable(True)
         self.a_six.setChecked(bool(prefs.get("six_stems")))
         self.a_six.setToolTip("Off: songs split into 4 stems (drums, bass, vocals, everything else). On: 6, with the "
-                              "guitar and the piano on stems of their own, for the guitar swap. Songs split before are "
-                              "split again when a guitar swap needs them.")
+                              "guitar and the piano on stems of their own, for the guitar swap. Songs already split into 4 "
+                              "are kept as they are: Split into stems asks before doing them again in 6.")
         self.a_clear_old = act("Clear the old stem cache…", self.clear_old_stems)
         self.a_clear_old.setToolTip("Delete the stems earlier versions kept in one shared folder.")
         self.a_update = act("Check for updates…", lambda: self.check_updates(True))
@@ -441,29 +441,73 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
                                                f"{self._player.error}\n\nExporting still works.")
         self._update_actions()
 
+    def _ask_split(self, new, four, done_n, mins) -> list:
+        """Which songs to split, when some were split into 4 stems and 6 are wanted (they're asked about)."""
+        box = QMessageBox(self)
+        box.setWindowTitle(APP)
+        box.setIcon(QMessageBox.Icon.Question)
+        lines = []
+        if done_n:
+            lines.append(f"{done_n} song{'s are' if done_n != 1 else ' is'} already split (found in the stems folder) "
+                         "and will be used as they are.")
+        if new:
+            lines.append(f"{len(new)} song{'s' if len(new) != 1 else ''} not split yet{mins(new)}.")
+        if four:
+            lines.append(f"{len(four)} of the split songs have 4 stems. \"Split into 6 stems\" is on: splitting them "
+                         f"again gives them guitar and piano stems for the guitar swap{mins(four)}. They work fine "
+                         "as they are for everything else.")
+        box.setText("\n\n".join(lines) + "\n\nWithout a graphics card splitting takes roughly as long as the songs "
+                    "play, and it only has to be done once per song.")
+        b_new = box.addButton(f"Split the {len(new)} new song{'s' if len(new) != 1 else ''}",
+                              QMessageBox.ButtonRole.AcceptRole) if new else None
+        b_all = box.addButton((f"Split them and redo the {len(four)} in 6 stems" if new else
+                               f"Redo the {len(four)} in 6 stems"), QMessageBox.ButtonRole.ActionRole) if four else None
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(b_new or b_all)
+        box.exec()
+        if b_new is not None and box.clickedButton() is b_new:
+            return new
+        if b_all is not None and box.clickedButton() is b_all:
+            return new + four
+        return []
+
     def split_stems(self, song_ids=None):
         """Split songs into stems with the optional engine (all songs of the mix when none are named)."""
         from .. import stems
         st = self.state
         ids = list(dict.fromkeys(song_ids if song_ids is not None else [t.song_id for t in st.plan.tracks]))
-        def needs(s):                                  # (6 stems wanted: a 4-stem split is done again)
-            got = stems.cached(s)
-            return not got or (stems.six_stems() and "guitar" not in got)
-        todo = [s for s in ids if s in st.paths and needs(s)]
+        # songs already split are never split again unasked: the stems folder is checked first. With 6 stems on,
+        # songs split into 4 still work for everything but the guitar swap (it uses the melody swap instead), so
+        # splitting them again is offered, not done by itself.
+        have = {s: stems.cached(s) for s in ids if s in st.paths}
+        new = [s for s, got in have.items() if not got]
+        four = [s for s, got in have.items() if got and stems.six_stems() and "guitar" not in got]
         if not ids:
             return
-        if not todo:
+        if not new and not four:
             self.statusBar().showMessage("These songs have already been split into stems.", 5000)
             return
         if not stems.available():
             QMessageBox.information(self, APP, stems.INSTALL_HINT)
             return
-        secs = sum(float(getattr(st.lib[s], "duration", 0) or 0) for s in todo)
-        if QMessageBox.question(self, APP, f"Split {len(todo)} song{'s' if len(todo) != 1 else ''} into stems?\n\n"
-                                f"Without a graphics card this takes roughly as long as the songs play"
-                                + (f" (about {max(1, round(secs / 60))} min)" if secs else "") +
-                                ", and it only has to be done once per song.") != QMessageBox.StandardButton.Yes:
-            return
+
+        def mins(sids):
+            secs = sum(float(getattr(st.lib[s], "duration", 0) or 0) for s in sids)
+            return f" (about {max(1, round(secs / 60))} min)" if secs else ""
+        done_n = len(have) - len(new)
+        if not four:                                   # (just new songs: a plain yes / no)
+            already = (f"\n\n{done_n} song{'s are' if done_n != 1 else ' is'} already split (found in the stems "
+                       "folder) and will be used as they are." if done_n else "")
+            if QMessageBox.question(self, APP, f"Split {len(new)} song{'s' if len(new) != 1 else ''} into stems?"
+                                    + already + "\n\nWithout a graphics card this takes roughly as long as the "
+                                    f"songs play{mins(new)}, and it only has to be done once per song."
+                                    ) != QMessageBox.StandardButton.Yes:
+                return
+            todo = new
+        else:
+            todo = self._ask_split(new, four, done_n, mins)
+            if not todo:
+                return
         lib, paths = st.lib, st.paths
 
         def job(cb, cancel):
