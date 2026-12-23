@@ -1,6 +1,6 @@
 # Lazy Mixtape Maker: User Manual
 
-Lazy Mixtape Maker turns a folder of your own songs into one seamless DJ-style mixtape. It works out each song's tempo, key and parts, puts the songs in a good order, matches their beats and keys, and blends them together. You can then fix anything you don't like, save your work, export the audio, and make a video with animated visuals.
+Lazy Mixtape Maker turns a folder of your own songs into one seamless DJ-style mixtape. It works out each song's tempo, key and parts, puts the songs in a good order, matches their beats and keys, and blends them together. You can then fix anything you don't like, save your work, export the audio, and make a video with animated visuals, or a DVD or Blu-ray with a menu.
 
 Everything happens on your computer. Nothing is uploaded, and no internet connection is needed. (The only optional online feature is downloading a visual from a Shadertoy link.)
 
@@ -19,7 +19,7 @@ Works with **mp3, wav, flac and m4a** audio files, and with **video files** (mp4
 7. [Effects](#7-effects)
 8. [Saving, sharing and reopening](#8-saving-sharing-and-reopening)
 9. [Exporting audio and the cue sheet](#9-exporting-audio-and-the-cue-sheet)
-10. [Making a video](#10-making-a-video)
+10. [Making a video, a DVD or a Blu-ray](#10-making-a-video)
 11. [Shader library: managing visuals](#11-shader-library-managing-visuals)
 12. [Visualization Studio: videos for a mixtape you already have](#12-visualization-studio)
 13. [Settings](#13-settings)
@@ -41,7 +41,7 @@ Works with **mp3, wav, flac and m4a** audio files, and with **video files** (mp4
 2. Drag a folder of songs onto the window (or click **Add folder**). Each song is analysed once; this takes a few seconds per song. When you add a **folder**, the Generate mix options appear first so the first mix is made the way you want.
 3. The first mix is made for you automatically. Press **Play**.
 4. Don't like something? Drag songs around, change blends, add effects (see [Editing](#6-editing-the-mix)).
-5. **File → Save session** to keep your work, **Export audio** for the finished mix, **Export video** for a visual version.
+5. **File → Save session** to keep your work, **Export audio** for the finished mix, **Export video** for a visual version (a video file, a DVD or a Blu-ray).
 
 ---
 
@@ -257,7 +257,7 @@ The AI picks effects too (you can turn that off in Generate mix). Its choices ar
 | `Sunday.lmm` | The session: the mix, every edit, the video settings and the visuals you added |
 | `songs/` | Copies of the mix's songs, with their saved analysis (so nothing is analysed again) |
 | `stems/` | The stems split for its songs, and their deep analysis |
-| `exports/` | Where **Export audio**, **Export video**, the cue sheet and **Export audio + video** save by default |
+| `exports/` | Where **Export audio**, **Export video** (disc images too), the cue sheet and **Export audio + video** save by default |
 | `mashups/` | Where the Mashup Studio saves and exports by default while this project is open |
 
   If you pick a spot inside the mix's own folder, it's saved there. **Open session** (Ctrl+O) brings it back with every edit, and it finds its songs and stems inside the folder. **Back up or move the whole folder** (another drive, another computer, a friend) and it opens complete, even if the original songs have since moved or been deleted.
@@ -294,9 +294,17 @@ Along with the audio, a **.cue** file and a plain-text **track list** are saved 
 
 ## 10. Making a video
 
-**Export mix + video** (Ctrl+Alt+E) saves the audio (with its cue sheet) and the MP4 together. The mix is rendered only once.
+**Export video** (Ctrl+Shift+E) asks what you'd like to make of your mix:
 
-**Export video** (Ctrl+Shift+E) makes an **MP4** (H.264 video + AAC audio) of your mix. Visuals blend into each other exactly as the music does, and the current song's **cover art, artist and title** appear in the lower-left corner.
+| Choice | What you get |
+|---|---|
+| **Video file** | An **MP4** (H.264 video + AAC audio) to watch anywhere or upload |
+| **DVD** | A disc image with a menu and a chapter for every song: see [Making a DVD or a Blu-ray](#making-a-dvd-or-a-blu-ray) |
+| **Blu-ray** | The same, in high definition |
+
+In all three, visuals blend into each other exactly as the music does, and the current song's **cover art, artist and title** appear in the lower-left corner.
+
+**Export mix + video** (Ctrl+Alt+E) saves the audio (with its cue sheet) and an MP4 together. The mix is rendered only once.
 
 Settings are in the **Visuals** tab at the bottom:
 
@@ -311,6 +319,51 @@ Settings are in the **Visuals** tab at the bottom:
 - **The app picks from**: **Shadertoy, MilkDrop and the Jaguar VLM** (the default), **Shadertoy only**, **MilkDrop only** or **Jaguar CD VLM only**. This decides what "Let the app choose" and "Random" draw from. You can still give any song any visual by hand. See [MilkDrop visuals](#milkdrop-visuals) and [Jaguar CD VLM visuals](#jaguar-cd-vlm-visuals).
 - **Size**: 854×480, 1280×720, 1920×1080 or 1080×1080 (square). **Frame rate**: 24, 30 or 60 fps.
 - **Show cover art, artist and title** turns the lower-left card on or off for this video. See also [Settings](#13-settings).
+
+### Videos bigger than 4 GB
+
+A video file is kept under 4 GB, because many drives, players and websites can't take bigger ones. Before it renders a long video, the app tries out a few places in it to see how big it'll be (this takes up to half a minute). If it'll be too big for one file, you're told how many parts to expect, and you can go on or cancel.
+
+The parts are called `My Mix - Part 1.mp4`, `My Mix - Part 2.mp4` and so on. Each one begins where a new song comes in, as the cue sheet marks it. (Only a single song that's too much for a whole file is cut in the middle.) If you'd rather have one file, choose a smaller **Size** and export again. **Export mix + video** and the Visualization Studio do the same; in the Studio, parts begin at your markers.
+
+### Making a DVD or a Blu-ray
+
+Choose **DVD** or **Blu-ray** in **Export video**. There are two screens.
+
+**1. The menu.** Pick one of **50 menu styles** on the left. They're sorted into five groups (the list at the top jumps to a group):
+
+- **Neon and retro**: Synthwave Sunset, Vaporwave Plaza, Neon City, Night Drive, Dead Mall, City Pop, Disco Ball, Club Lasers, Neon Sign, Millennium, Homepage '98, Arcade, Pocket Game, Hyperspace.
+- **Tapes, records and machines**: Mixtape, 8-Track, Reel to Reel, Record Player, Compact Disc, Boombox, Hi-Fi, Night Radio, Jukebox, VHS Tape, TV Wall, Oscilloscope, Mainframe.
+- **Places and moods**: Liminal, Pool Rooms, Rainy Window, Winter Cabin, Haunted, Northern Lights, Aquarium, Industrial, Lava Lamp, Dream Haze, Liquid Light.
+- **Signs and print**: Movie Marquee, Departures, Art Deco, Comic Book, Punk Zine, Blueprint, Seventies, Minimal Dark, Minimal Light.
+- **From your mix, or your own**: **Cover Wall** (the covers of your songs drifting past), **From the Mix** (one of the visuals) and **My Own Background** (a picture or a video of yours).
+
+The big picture shows the menu as it'll be, moving. Try it: point and click, or click it and use the arrow keys and Enter.
+
+- **Title**: the project's name, unless you write something else.
+- **Show the artists' names**: beside the titles in the list of songs.
+- **Menu music**: a part of the mix (the app picks the biggest chorus, or choose a song), a music file of yours, or none.
+- For the last group you also choose the **Lettering** (20 kinds) and the **Colour** of the chosen song, and for your own background or a visual, how much to **Darken** it so the words stand out.
+
+**2. The disc image.** Choose the folder (your project's `exports` folder, unless you change it), the name (the project's name) and the size of the disc, then click **Create Disc**. The screen tells you how good the picture will be and how full the disc:
+
+| Disc | Very good picture up to about | Good | Fair (a little soft) |
+|---|---|---|---|
+| **DVD 4.7 GB** | 1½ hours | 2¼ hours | 4 hours |
+| **DVD 8.5 GB** (dual layer) | 2½ hours | 4¼ hours | 7¼ hours |
+| **Blu-ray 25 GB** | 3½ hours | 7 hours | 10 hours |
+| **Blu-ray 50 GB** (dual layer) | 7 hours | 14 hours | 20 hours |
+
+Longer mixes still fit (a 4.7 GB DVD holds up to 8 hours), with a softer picture, like a video tape.
+
+- **TV system** (DVD): **NTSC** for the Americas and Japan, **PAL** for Europe, Australia and most of Asia and Africa.
+- **Picture** (Blu-ray): Full HD at 30 or 24 pictures a second, or HD at 60, which is the smoothest.
+
+**What's on the disc.** The main menu has **Play All** and **Song Select**. Song Select lists every song in the mix, on several pages if need be, and playing one starts the mix from there. The **chapters are the cue points of your cue sheet**, so the player's Next and Previous keys go from song to song. The menu key brings the menu back at any time.
+
+**Burning it.** The app makes one `.iso` file. Burn it with any program that burns disc images: look for *Burn disc image* or *Write image*, not a data disc. On Windows, right-click the file and choose **Burn disc image**. To try it first, open the `.iso` in a player such as VLC. If you aren't sure about your player, burn a rewritable disc first: players differ in which blank discs they read.
+
+Making a disc needs free space for the image and, while it's being made, for the mix's sound (about 1 GB an hour).
 
 ### Video files in a mix
 
@@ -580,6 +633,8 @@ lmm mix songs/ -o clips.mp3 --mode clips            short highlight clips
 lmm show mix.lmm                                    print tracklist, transitions, effects
 lmm render mix.lmm -o again.wav --library "D:/Music"
 lmm video mix.lmm -o mix.mp4 --mode random          add --no-overlay to hide the card
+lmm disc mix.lmm -o mix.iso --menu cassette          a DVD (add --kind bluray for a Blu-ray)
+lmm disc --list-menus                               the menu styles
 lmm studio mixtape.mp3 --cue mix.cue -o mix.mp4 --mode random
 lmm config --overlay off                            turn the lower-left card off everywhere
 ```
@@ -601,6 +656,8 @@ Useful options: `--overlap-bars` (longest blend), `--tempo-mode`, `--no-effects`
 **"File not found" on a song.** Use **File → Find missing songs…** and choose the folder that has your copy.
 
 **Video export says OpenGL isn't available.** Video needs OpenGL 3.3. Update your graphics drivers (on a virtual machine or remote desktop, it may not be available). Audio features work without it.
+
+**My player doesn't show the disc.** Make sure it was burned as an image: the disc should hold a `VIDEO_TS` folder (DVD) or a `BDMV` folder (Blu-ray), not an `.iso` file. If VLC plays the `.iso` but your player doesn't like the disc, try another brand of blank disc, a slower burning speed, or for a DVD the other TV system.
 
 **A visual looks different from Shadertoy.** Some shaders use inputs that can't work offline (webcam, cube maps, 3D textures). They are replaced with noise, and the app shows a warning on that visual. Shaders that use a texture or video need that file: open **View/Edit Code** and pick it.
 

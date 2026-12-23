@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSplitter,
                                QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
@@ -20,7 +20,7 @@ from .. import songinfo
 from ..playlist import expand_inputs
 from ..engine import PREVIEW_SCOPES, analyze_library, export_both, export_session, preview_window
 from ..render import MissingSongsError
-from ..video import render_video
+from ..video import estimate_video, render_video
 from ..visuals import ShaderLibrary, make_context
 from . import theme
 from .player import AudioPlayer
@@ -32,7 +32,7 @@ from .fit import FitTabs
 from .panels import CuePanel, Inspector, ThumbCache, VisualsPanel, fmt_hms, fmt_time
 from .state import AppState
 from .timeline import TimelineWidget, track_color
-from .tasks import TaskMixin
+from .tasks import TaskMixin, saved_files, size_first
 from .about import AboutDialog
 from .update_ui import UpdateMixin
 from .workers import Worker
@@ -249,7 +249,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.a_audio = act("Export audio", self.export_audio, "Ctrl+E", "Save the mix as WAV, MP3 or FLAC", "♪")
         self.a_both = act("Export mix + video", self.export_both_files, "Ctrl+Alt+E",
                           "Save the audio and the video in one go (the mix is only rendered once)", "⧉")
-        self.a_video = act("Export video", self.export_video, "Ctrl+Shift+E", "Save the mix as an MP4 video", "▣")
+        self.a_video = act("Export video", self.export_video, "Ctrl+Shift+E", "Save the mix as a video file, or make a DVD or Blu-ray of it", "▣")
         self.a_cue = act("Save cue sheet…", self.export_cue)
         self.a_undo = act("Undo", self.state.undo, "Ctrl+Z")
         self.a_redo = act("Redo", self.state.redo, "Ctrl+Shift+Z")
@@ -817,31 +817,83 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         cuemod.write_tracklist_txt(path.with_suffix(".tracklist.txt"), self.state.plan, self.state.lib)
         self.statusBar().showMessage(f"Saved {path}  (it points at “{audio_name}” - rename the audio to match)", 8000)
 
-    def export_video(self):
-        if not self.state.plan.tracks or self._missing_check():
-            return
+    def _can_draw(self) -> bool:
         try:
             make_context().release()
+            return True
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, APP, "Video export needs OpenGL 3.3, which isn't available here.\n\n" + str(e))
+            return False
+
+    def export_video(self):
+        """Ask what to make of the mix (a video file, a DVD or a Blu-ray), and make it."""
+        from .disc_window import VideoKindDialog
+        if not self.state.plan.tracks or self._missing_check() or not self._can_draw():
             return
+        d = VideoKindDialog(self)
+        if d.exec() and d.kind:
+            self.export_mp4() if d.kind == "mp4" else self.export_disc(d.kind)
+
+    def export_mp4(self):
         r = self._ask_save("Export the video", "MP4 video (*.mp4)", self._mix_name() + ".mp4")
         if not r:
             return
         path = r[0].with_suffix(".mp4")
         st = self.state
 
+        def go(rates):
+            def job(cb, cancel):
+                return render_video(st.plan, st.lib, st.paths, path, st.video, st.shaders, progress=cb, cancel=cancel,
+                                    extra=st.session.extra, rates=rates)
+
+            def done(res):
+                msg = f"Saved {saved_files(res)}\nLength {fmt_time(res['seconds'])}"
+                if res["warnings"]:
+                    msg += "\n\nNote:\n" + "\n".join(res["warnings"])
+                QMessageBox.information(self, APP, msg)
+            self.run_task("Rendering video…", job, done)
+        self._size_first(path, go)
+
+    def _size_first(self, path, go):
+        """Work out how big the mix's video will be; if that's more than one file may hold, say so. Then go(rates)."""
+        st = self.state
+        size_first(self, path, self._mix_seconds(), st.video, lambda cb, cancel: estimate_video(
+            st.plan, st.lib, st.paths, st.video, st.shaders, progress=cb, cancel=cancel, extra=st.session.extra), go)
+
+    def _mix_seconds(self) -> float:
+        slots = self.state.slots()
+        return slots[-1].end / SR if slots else 0.0
+
+    def export_disc(self, kind: str):
+        """Make a DVD or Blu-ray image: its menu and where it goes are chosen first."""
+        from ..disc import author
+        from .disc_window import DiscDialog
+        d = DiscDialog(self, kind)
+        ok = d.exec()
+        if not ok or d.out is None:
+            return
+        d.keep()
+        out, settings, st = d.out, author.DiscSettings.from_dict(d.s.to_dict()), self.state
+        name = out.stem
+
         def job(cb, cancel):
-            return render_video(st.plan, st.lib, st.paths, path, st.video, st.shaders, progress=cb, cancel=cancel,
-                                extra=st.session.extra)
+            return author.make_disc(settings, st.plan, st.lib, st.paths, out, name, st.video, st.shaders, progress=cb, cancel=cancel,
+                                    extra=st.session.extra)
 
         def done(res):
-            msg = f"Saved {res['video']}\nLength {fmt_time(res['seconds'])}"
+            what = author.KINDS[kind]
+            msg = (f"Your {what} is ready:\n{res['image']}\n\n{res['bytes'] / author.GB:.2f} GB, {fmt_time(res['seconds'])}, "
+                   f"{res['chapters']} chapter{'s' if res['chapters'] != 1 else ''}\n\n"
+                   f"To put it on a disc, use “Burn disc image” (or “Write image”) in your burning program, not a data disc. "
+                   "To try it first, open the .iso in a player such as VLC.")
             if res["warnings"]:
                 msg += "\n\nNote:\n" + "\n".join(res["warnings"])
-            QMessageBox.information(self, APP, msg)
-
-        self.run_task("Rendering video…", job, done)
+            box = QMessageBox(QMessageBox.Icon.Information, APP, msg, QMessageBox.StandardButton.Ok, self)
+            b = box.addButton("Show in folder", QMessageBox.ButtonRole.ActionRole)
+            box.exec()
+            if box.clickedButton() is b:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(out.parent)))
+        self.run_task(f"Making the {author.KINDS[kind]}…", job, done)
 
     def open_video_preview(self):
         from .video_preview import VideoPreviewWindow
@@ -851,12 +903,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         w.show(); w.raise_(); w.activateWindow()
 
     def export_both_files(self):
-        if not self.state.plan.tracks or self._missing_check():
-            return
-        try:
-            make_context().release()
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, APP, "Video export needs OpenGL 3.3, which isn't available here.\n\n" + str(e))
+        if not self.state.plan.tracks or self._missing_check() or not self._can_draw():
             return
         r = self._ask_save("Export the mix and the video (pick the audio file name)",
                            "WAV (*.wav);;MP3 320 kbps (*.mp3);;FLAC, best quality (*.flac)", self._mix_name() + ".wav")
@@ -869,18 +916,19 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         st = self.state
         st.session.name = self._mix_name()
 
-        def job(cb, cancel):
-            return export_both(st.session, apath, vpath, st.video, st.shaders, progress=cb, cancel=cancel)
+        def go(rates):
+            def job(cb, cancel):
+                return export_both(st.session, apath, vpath, st.video, st.shaders, progress=cb, cancel=cancel, rates=rates)
 
-        def done(res):
-            msg = (f"Saved {res['audio']}\nSaved {res['video']}\nLength {fmt_time(res['seconds'])}")
-            if "cue" in res:
-                msg += f"\n\nCue sheet: {res['cue']}\nTrack list: {res['tracklist']}"
-            if res["warnings"]:
-                msg += "\n\nNote:\n" + "\n".join(res["warnings"])
-            QMessageBox.information(self, APP, msg)
-
-        self.run_task("Rendering the mix and the video…", job, done)
+            def done(res):
+                msg = (f"Saved {res['audio']}\nSaved {saved_files(res)}\nLength {fmt_time(res['seconds'])}")
+                if "cue" in res:
+                    msg += f"\n\nCue sheet: {res['cue']}\nTrack list: {res['tracklist']}"
+                if res["warnings"]:
+                    msg += "\n\nNote:\n" + "\n".join(res["warnings"])
+                QMessageBox.information(self, APP, msg)
+            self.run_task("Rendering the mix and the video…", job, done)
+        self._size_first(vpath, go)
 
     def _use_for_all(self, sid):
         self.state.edit_video(lambda v: (setattr(v, "single_shader", sid), setattr(v, "mode", "single")))

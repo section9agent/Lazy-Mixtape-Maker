@@ -66,6 +66,7 @@ excludes = ([] if STEMS else ["torch", "audio_separator", "onnxruntime", "onnx",
 a = Analysis([str(ROOT / "packaging" / "entry.py")], pathex=[str(ROOT)], binaries=binaries, datas=datas,
              hiddenimports=hidden + ["scipy.special._cdflib", "lazy_mixtape_maker.gui.studio_window", "lazy_mixtape_maker.studio",
                                      "lazy_mixtape_maker.stems_worker", "lazy_mixtape_maker.gui.mashup_studio",
+                                     "lazy_mixtape_maker.gui.disc_window", "lazy_mixtape_maker.disc.author",
                                      "lazy_mixtape_maker.mashup"],
              excludes=excludes)
 if sys.platform.startswith("linux"):

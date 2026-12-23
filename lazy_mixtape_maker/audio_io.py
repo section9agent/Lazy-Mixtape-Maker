@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -300,6 +301,37 @@ def extract_cover(path, out_path) -> bool:
 
 
 WAV_LIMIT = 0xFFFFFFFF          # bytes a plain WAV file can hold
+
+
+def put_in_place(part, out_path) -> Path:
+    """Give a finished file its name. -> the name it got. (Should the file that had that name be in use, by a player say,
+    the new one goes beside it as "name (2)" rather than being lost.)"""
+    first = out_path = Path(out_path)
+    for k in range(1, 21):
+        for wait in (0, .2, .6, 1.2) if k == 1 else (0,):      # (a virus scanner lets go after a moment)
+            time.sleep(wait)
+            try:
+                Path(part).replace(out_path)
+                return out_path
+            except PermissionError:
+                if k == 20:
+                    raise
+        out_path = first.with_name(f"{first.stem} ({k + 1}){first.suffix}")
+    raise AssertionError
+
+
+def writable(path) -> Path:
+    """This file, or, if there's one already and it's in use, one beside it: "name (2)"."""
+    first = path = Path(path)
+    for k in range(2, 21):
+        if not path.exists():
+            return path
+        try:
+            with open(path, "r+b"):
+                return path
+        except OSError:
+            path = first.with_name(f"{first.stem} ({k}){first.suffix}")
+    return first
 
 
 def _no_window(gentle: bool = False) -> dict:

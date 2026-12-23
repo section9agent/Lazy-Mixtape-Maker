@@ -90,8 +90,9 @@ def export_session(session: Session, out_path, progress=None, write_cue: bool = 
 
 
 def export_both(session: Session, audio_path, video_path, video_settings=None, shaders=None, progress=None,
-                cancel=None, write_cue: bool = True) -> dict:
-    """Render the mix once, save it as audio (plus cue sheet) and use the same render for the video."""
+                cancel=None, write_cue: bool = True, rates: dict | None = None) -> dict:
+    """Render the mix once, save it as audio (plus cue sheet) and use the same render for the video (rates: what
+    video.estimate_video found)."""
     from .video import Cancelled, render_video, work_folder
 
     say = progress or (lambda msg, frac: None)
@@ -113,10 +114,10 @@ def export_both(session: Session, audio_path, video_path, video_settings=None, s
             say("saved the audio", 0.38)
             vid = render_video(session.plan, session.library, session.paths, video_path, video_settings, shaders,
                                audio=sound, progress=lambda m, f: say(m, 0.38 + 0.62 * f), cancel=cancel,
-                               extra=session.extra)
+                               extra=session.extra, rates=rates)
         finally:
             sound.close()
-    res.update(video=vid["video"], warnings=vid.get("warnings", []))
+    res.update(video=vid["video"], videos=vid["videos"], warnings=vid.get("warnings", []))
     return res
 
 

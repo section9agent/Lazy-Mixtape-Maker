@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from . import audio_io
-from .video import Segment, VideoSettings, pick_visuals, render_segments, work_folder
+from .video import Segment, VideoSettings, estimate_size, pick_visuals, render_segments, work_folder, worth_checking
 from .visuals import BUILTIN, ShaderLibrary
 
 FORMAT = "lazy-mixtape-visualization"
@@ -472,9 +472,20 @@ def resolved_visuals(p: StudioProject, shaders: ShaderLibrary, seconds: float | 
     return [(s.uid, s.shader) for s in segs]
 
 
+def estimate_studio(p: StudioProject, shaders: ShaderLibrary | None = None, progress=None, cancel=None) -> tuple[float, dict]:
+    """About how big the project's video will be (see video.estimate_size). -> (0, {}) if it can't come near the limit."""
+    shaders = shaders or ShaderLibrary()
+    seconds = float(p.duration or probe_duration(p.audio) or 0.0)
+    if not worth_checking(seconds, p.video):
+        return 0.0, {}
+    segs, wins = build_segments(p, shaders, seconds)
+    return estimate_size(segs, wins, seconds, p.video, shaders, progress=progress, cancel=cancel)
+
+
 def render_studio(p: StudioProject, out_path, shaders: ShaderLibrary | None = None,
-                  progress=None, cancel=None) -> dict:
-    """Render the project's video. The original audio file is the soundtrack."""
+                  progress=None, cancel=None, rates: dict | None = None) -> dict:
+    """Render the project's video. The original audio file is the soundtrack. More than 4 GB is saved in parts, each
+    beginning where a marker is (rates: what estimate_studio found)."""
     shaders = shaders or ShaderLibrary()
     if not Path(p.audio).is_file():
         raise audio_io.AudioError(f"The audio file can't be found: {p.audio}")
@@ -489,7 +500,7 @@ def render_studio(p: StudioProject, out_path, shaders: ShaderLibrary | None = No
             file_cover = str(cover) if audio_io.extract_cover(p.audio, cover) else None
             segs, wins = build_segments(p, shaders, seconds, (sound, TEXTURE_SR), file_cover)
             return render_segments(segs, wins, seconds, out_path, p.video, shaders, p.audio, sound, TEXTURE_SR,
-                                   progress=lambda m, f: say(m, 0.05 + 0.95 * f), cancel=cancel)
+                                   progress=lambda m, f: say(m, 0.05 + 0.95 * f), cancel=cancel, rates=rates)
         finally:
             sound.close()
 

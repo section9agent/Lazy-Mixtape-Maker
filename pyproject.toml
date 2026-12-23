@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lazy-mixtape-maker"
-version = "7.0"
-description = "Offline auto-DJ: analyses your music and blends it into one seamless mixtape, with cue sheet and Shadertoy video."
+version = "7.1"
+description = "Offline auto-DJ: analyses your music and blends it into one seamless mixtape, with cue sheet, Shadertoy video, DVD and Blu-ray."
 requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.26", "scipy>=1.11", "librosa>=0.10", "soundfile>=0.13", "mutagen>=1.47",
@@ -20,4 +20,4 @@ lazy-mixtape-maker = "lazy_mixtape_maker.__main__:main"
 include = ["lazy_mixtape_maker*"]
 
 [tool.setuptools.package-data]
-lazy_mixtape_maker = ["assets/*"]
+lazy_mixtape_maker = ["assets/*", "assets/menus/*", "assets/menus/fonts/*", "assets/menus/thumbs/*"]

@@ -26,7 +26,7 @@ CREDITS = [
     ("Pillow", "pictures and cover art", "MIT-CMU (HPND)", "https://python-pillow.org"),
     ("ModernGL", "drawing the shader visuals with OpenGL", "MIT", "https://github.com/moderngl/moderngl"),
     ("miniaudio (pyminiaudio)", "playing the mix", "MIT", "https://github.com/irmen/pyminiaudio"),
-    ("FFmpeg and imageio-ffmpeg", "making the video and MP3 files", "FFmpeg: LGPL / GPL, imageio-ffmpeg: BSD-2-Clause",
+    ("FFmpeg and imageio-ffmpeg", "making the video, disc and MP3 files", "FFmpeg: LGPL / GPL, imageio-ffmpeg: BSD-2-Clause",
      "https://ffmpeg.org"),
     ("pyloudnorm", "loudness measuring", "MIT", "https://github.com/csteinmetz1/pyloudnorm"),
     ("PyTorch", "runs the stem splitter (in the download with stems)", "BSD-3-Clause", "https://pytorch.org"),
@@ -51,6 +51,8 @@ CREDITS = [
     ("Virtual Jaguar (libretro core)", "the emulated Atari Jaguar the VLM runs in (patched to take the music in "
                                        "through the Jaguar's I2S input)", "GPL-3.0",
      "https://github.com/libretro/virtualjaguar-libretro"),
+    ("Fifty typefaces", "the lettering of the DVD and Blu-ray menus; each one's makers are named in assets/menus/fonts/LICENSES.txt",
+     "SIL Open Font License 1.1 / Apache-2.0", "https://fonts.google.com"),
     ("PyInstaller", "packaging the app so it runs without Python", "GPL-2.0 with exception for built apps", "https://pyinstaller.org"),
     ("Shadertoy", "the visuals library idea and the shaders themselves - every shader belongs to its author, "
                   "who is named on the shader's Shadertoy page", "per-shader (see each shader's page)", "https://www.shadertoy.com"),

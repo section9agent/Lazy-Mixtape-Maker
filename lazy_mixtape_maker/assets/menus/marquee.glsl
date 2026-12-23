@@ -1,0 +1,18 @@
+vec3 bulb(vec2 p, float r, float on){ float l = length(p); vec3 c = mix(vec3(.30, .16, .07), vec3(1., .93, .70), on)*smoothstep(r, r*.72, l); return c + vec3(1., .70, .30)*on*.42*exp(-l/r*1.05); }
+// lamps round a box: how far along its edge, and off it
+vec3 chase(vec2 p, vec2 b, float n, float r){ vec2 q = clamp(p, -b, b); vec2 a = abs(p) - b; if (max(a.x, a.y) < 0.){ if (a.x > a.y) q.x = sign(p.x)*b.x; else q.y = sign(p.y)*b.y; } float per = 4.*(b.x + b.y), s; if (abs(q.x - b.x) < 1e-4) s = q.y + b.y; else if (abs(q.y - b.y) < 1e-4) s = 2.*b.y + b.x - q.x; else if (abs(q.x + b.x) < 1e-4) s = 2.*b.y + 2.*b.x + b.y - q.y; else s = 4.*b.y + 2.*b.x + q.x + b.x; float d = length(p - q), k = s/per*n, id = floor(k); vec2 e = vec2((fract(k) - .5)*per/n, d); float on = mod(id - floor(turns(20.)*3.), 3.) < .5 ? .30 : 1.; return bulb(e, r, on); }
+void mainImage(out vec4 o, in vec2 f){
+  vec2 u = (f - .5*iResolution.xy)/iResolution.y; vec3 c = mix(vec3(.105, .050, .175), vec3(.018, .016, .060), smoothstep(-.5, .5, u.y)); vec2 g = u*42., id = floor(g); float r = h21(id); if (r > .88) c += smoothstep(.10, 0., length(fract(g) - .5 - (h22(id) - .5)*.6))*(.30 + .60*abs(sin(TAU*(turns(floor(2. + r*6.)) + r*9.))));
+  // light beams in the sky
+  for (int i = 0; i < 2; i++){ float fi = float(i), a = (i == 0 ? .42 : -.30) + .24*sin(TAU*(turns(1.) + .37*fi)); vec2 q = (u - vec2(i == 0 ? .10 : .95, -.62))*rot(-a); float w = .020 + .075*q.y; c += vec3(.62, .55, 1.)*.13*smoothstep(w, w*.25, abs(q.x))*smoothstep(1.35, .2, q.y)*step(0., q.y); }
+  float hl = u.y + .40 + .05*vn(vec2(floor(u.x*17.)*3., 2.)) - .10*step(.5, h11(floor(u.x*17.))); vec2 z = vec2(u.x*170., u.y*90.); c = mix(c, vec3(.020, .014, .042) + vec3(1., .72, .4)*.30*step(.80, h21(floor(z)))*step(.4, fract(z.x))*step(.4, fract(z.y)), fill(hl)); 
+#if WIDE == 0
+  // the tall sign
+  { vec2 p = u - vec2(.58, -.035); vec2 b = vec2(.112, .375); float d = rbox(p, b, .030); c += vec3(1., .22, .30)*.20*exp(-max(d, 0.)*7.); vec3 k = mix(vec3(.42, .025, .070), vec3(.70, .060, .105), smoothstep(-.1, .1, p.x + p.y*.2)); k *= .85 + .15*smoothstep(.40, .5, abs(fract(p.x*30.) - .5)); c = mix(c, k, fill(d)); c = mix(c, vec3(1., .78, .36), edge(d + .004, .0035)); float n = abs(rbox(p, b - .036, .018)); c = mix(c, vec3(1., .85, .60), smoothstep(.0045, .0020, n)); c += vec3(1., .45, .15)*.55*exp(-n*80.)*step(d, .0); c += chase(p, b - .017, 58., .0068);
+    // the star on top
+    vec2 q = p - vec2(0., .392); q *= rot(.0); float a = atan(q.x, q.y), l = length(q), k5 = mod(a + PI/5., TAU/5.) - PI/5.; vec2 e = l*vec2(cos(k5), abs(sin(k5))); float st = dot(e - vec2(.082, 0.), normalize(vec2(.36, .50))); float tw = .75 + .25*sin(TAU*turns(10.)); c = mix(c, mix(vec3(1., .62, .12), vec3(1., .95, .62), smoothstep(.06, .0, l)), fill(st)); c = mix(c, vec3(1., .97, .85), smoothstep(.0040, .0015, abs(st + .007))*tw); c += vec3(1., .65, .2)*.30*tw*exp(-max(st, 0.)*22.); }
+#endif
+  // the box with the letters, and its lamps
+  { vec2 p = u - vec2(WIDE == 1 ? 0. : -.318, -.068), b = vec2(WIDE == 1 ? .822 : .520, .345); float d = rbox(p, b, .012); c += vec3(1., .72, .42)*.20*exp(-max(d, 0.)*8.); c = mix(c, vec3(.60, .050, .090)*(.75 + .4*smoothstep(-.4, .4, p.y)), fill(d)); c = mix(c, vec3(1., .78, .36), edge(d + .003, .003)); float in_ = box(p, b - .040); vec3 w = vec3(1., .985, .93)*(1.02 - .16*smoothstep(-.06, .0, in_)) - .035*vn(vec2(p.x*5., p.y*3.)); w *= .97 + .03*sin(TAU*turns(40.)); c = mix(c, w, fill(in_)); c = mix(c, vec3(.18, .06, .05), edge(in_, .0022)); c += chase(p, b - .020, WIDE == 1 ? 116. : 84., .0078); }
+  c *= 1.04 - .16*dot(u, u); o = vec4(clamp(c, 0., 1.), 1.);
+}

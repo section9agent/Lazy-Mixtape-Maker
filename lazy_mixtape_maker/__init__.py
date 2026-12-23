@@ -1,4 +1,4 @@
 """Lazy Mixtape Maker - offline auto-DJ engine."""
 
-__version__ = "7.0"
+__version__ = "7.1"
 __release_name__ = ""

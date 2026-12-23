@@ -1253,12 +1253,117 @@ class Segment:
         return self.vstart + (t - self.start) * self.vspeed
 
 
-def _encode_cmd(w, h, fps, audio_path, out_path, vs):
-    return [audio_io.ffmpeg(), "-v", "error", "-nostdin", "-y",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
-            "-i", str(audio_path), "-map", "0:v", "-map", "1:a", "-vf", "vflip",
-            "-c:v", "libx264", "-preset", vs.preset, "-crf", str(vs.crf), "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "320k", "-shortest", "-movflags", "+faststart", str(out_path)]
+def _colours(h: int) -> tuple[str, list[str]]:
+    """(filter, options) that turn RGB into the kind of colour players expect at this height, and say so in the file:
+    HD video uses other weights for red, green and blue than SD, and what isn't labelled is taken for HD's."""
+    m, tag = ("bt709", "bt709") if h >= 720 else ("bt601", "smpte170m")
+    return (f"scale=out_color_matrix={m}:out_range=tv",
+            ["-color_range", "tv", "-colorspace", tag, "-color_primaries", tag, "-color_trc", tag])
+
+
+def _picture_cmd(w, h, fps, vs) -> tuple[list[str], list[str]]:
+    """ffmpeg's options for reading the frames we draw, and for encoding them."""
+    conv, tags = _colours(h)
+    return (["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-"],
+            ["-vf", f"vflip,{conv}", "-c:v", "libx264", "-preset", vs.preset, "-crf", str(vs.crf), "-pix_fmt", "yuv420p", *tags])
+
+
+def _encode_cmd(w, h, fps, audio_path, out_path, vs, start: float = 0.0):
+    """start: where in the sound this file begins (a video that's split into parts)."""
+    frames, picture = _picture_cmd(w, h, fps, vs)
+    return [audio_io.ffmpeg(), "-v", "error", "-nostdin", "-y", *frames, *(["-ss", f"{start:.6f}"] if start else []),
+            "-i", str(audio_path), "-map", "0:v", "-map", "1:a", *picture,
+            "-c:a", "aac", "-b:a", "320k", "-shortest", "-movflags", "+faststart",
+            "-nostats", "-stats_period", "0.5", "-progress", "-", str(out_path)]
+
+
+# ------------------------------------------------------------------ files of 4 GB at most
+LIMIT = 4_000_000_000              # bytes in one video file: a bigger video is saved in parts
+
+
+def part_path(out_path, n: int) -> Path:
+    out_path = Path(out_path)
+    return out_path.with_name(f"{out_path.stem} - Part {n}{out_path.suffix}")
+
+
+class _Film:
+    """The video file being written - or files: when the song that's about to start wouldn't fit in the file any more,
+    a new part begins with it. (Should a single song be too much for one file, it's cut where the file is full.)"""
+
+    def __init__(self, cmd, out_path: Path, fps: float, n_frames: int, cuts=(), rates=None, limit: int | None = None):
+        """cmd(file, start) -> ffmpeg's command. cuts: the frames where songs start. rates: bytes a second expected for
+        the stretch that begins at each cut, as {frame: rate} (see estimate_size)."""
+        self.cmd, self.out, self.fps, self.n, self.limit = cmd, Path(out_path), fps, n_frames, limit or LIMIT
+        self.cuts = sorted({int(c) for c in cuts if 0 < c < n_frames})
+        self._places = frozenset(self.cuts)
+        self.rates = dict(rates or {})
+        self.files: list[Path] = []
+        self.k = self.begun = 0
+        self.enc: _Encoder | None = None
+        self._open(0)
+
+    def _open(self, k: int) -> None:
+        f = audio_io.writable(self.out if not self.files else part_path(self.out, len(self.files) + 1))
+        if len(self.files) == 1:                               # there'll be more than one after all
+            self.files[0] = audio_io.put_in_place(self.files[0], part_path(self.out, 1))
+        self.files.append(f)
+        self.begun, self._bytes, self._done, self._text = k, 0, 0, b""
+        self.enc = _Encoder(self.cmd(f, k / self.fps), self._heard)
+
+    def _heard(self, data: bytes) -> None:
+        """ffmpeg's report of how far it is."""
+        *lines, self._text = (self._text + data).split(b"\n")
+        for x in lines:
+            name, _, v = x.partition(b"=")
+            if name == b"total_size" and v.strip().isdigit():
+                self._bytes = int(v)
+            elif name == b"frame" and v.strip().isdigit():
+                self._done = int(v)
+
+    def _size(self) -> float:
+        """About how big the file would be if it ended here (ffmpeg is always a few seconds behind, and the index that
+        comes with the last frame isn't there yet)."""
+        k = self.k - self.begun
+        return self._bytes + max(0, k - self._done) * (self._bytes / max(1, self._done)) + 26 * k + 1e6
+
+    def _would_fit(self, k: int) -> bool:
+        """Is there room for what starts at frame k, up to the next place to cut?"""
+        end = next((c for c in self.cuts if c > k), self.n)
+        have = self._size()
+        rate = have / max(1, k - self.begun) * self.fps
+        if k in self.rates:                                    # (as expected, put right by how it has gone so far)
+            before = [c for c in (0, *self.cuts) if self.begun <= c < k]
+            hoped = sum(self.rates.get(c, 0) * (next((d for d in self.cuts if d > c), self.n) - c) / self.fps for c in before)
+            rate = max(self.rates[k] * (min(3.0, max(.4, have / hoped)) if hoped > 0 else 1.0), .5 * rate)
+        return have + rate * (end - k) / self.fps * 1.12 < self.limit * .985
+
+    def write(self, frame: bytes) -> None:
+        k = self.k
+        if k > self.begun and ((k in self._places and not self._would_fit(k)) or self._size() > self.limit * .975):
+            self.enc.finish()
+            self._open(k)
+        self.enc.write(frame)
+        self.k += 1
+
+    def finish(self) -> None:
+        self.enc.finish()
+
+    def left_over(self) -> list[Path]:
+        """Parts of an earlier, longer export of the same name, which don't belong to this one."""
+        n = len(self.files) + 1 if len(self.files) > 1 else 1
+        out = []
+        while part_path(self.out, n).exists():
+            out.append(part_path(self.out, n))
+            n += 1
+        return out
+
+    def kill(self) -> None:
+        self.enc.kill()
+        for f in self.files:
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 class FrameComposer:
@@ -1345,15 +1450,29 @@ class _Encoder:
     """ffmpeg making the video: frames are handed over on a thread of their own, so the next one is being drawn while
     the last one is being taken (a couple can wait in between)."""
 
-    def __init__(self, cmd):
+    def __init__(self, cmd, sink=None):
+        """sink: a function that takes what ffmpeg writes to "-" (called on a thread of its own)."""
         self._err = tempfile.TemporaryFile()
-        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._err,
-                                      **audio_io._no_window(gentle=True))
+        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE if sink else subprocess.DEVNULL,
+                                      stderr=self._err, **audio_io._no_window(gentle=True))
         audio_io.go_gently(self._proc.pid)
         self._q: queue.Queue = queue.Queue(3)
         self._broken = False
+        self._trouble: BaseException | None = None
+        self._reader = None
+        if sink:
+            self._reader = threading.Thread(target=self._drain, args=(sink,), name="encoded", daemon=True)
+            self._reader.start()
         self._thread = threading.Thread(target=self._feed, name="encode", daemon=True)
         self._thread.start()
+
+    def _drain(self, sink):
+        while chunk := self._proc.stdout.read1(1 << 20):          # (what there is by now, not a full megabyte)
+            if self._trouble is None:
+                try:
+                    sink(chunk)
+                except BaseException as e:  # noqa: BLE001 - handed on by write() and finish()
+                    self._trouble, self._broken = e, True
 
     def _feed(self):
         while (frame := self._q.get()) is not None:
@@ -1364,6 +1483,8 @@ class _Encoder:
                     self._broken = True
 
     def write(self, frame: bytes) -> None:
+        if self._trouble is not None:
+            raise self._trouble
         if self._broken:
             said = self._said()
             if self._proc.returncode != 0:
@@ -1383,6 +1504,11 @@ class _Encoder:
             self._proc.stdin.close()
         except OSError:
             pass
+        if self._reader is not None:
+            self._reader.join()
+        if self._trouble is not None:
+            self._proc.kill()
+            raise self._trouble
         said = self._said()
         self._err.close()
         if self._proc.returncode != 0:
@@ -1396,13 +1522,127 @@ class _Encoder:
             self._thread.join(5)
 
 
+def _long(s: float) -> str:
+    m = int(round(s / 60))
+    return "a minute" if m <= 1 else f"{m} minutes" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
+class TimeLeft:
+    """Works out how much longer a long job takes: left(done, total) -> "" at first, then " - about 12 minutes left"."""
+
+    def __init__(self):
+        self._t0, self._k0 = None, 0
+
+    def left(self, k: int, n: int) -> str:
+        now = time.monotonic()
+        if self._t0 is None:
+            self._t0, self._k0 = now, k
+        if now - self._t0 < 8 or k <= self._k0:
+            return ""
+        return f" - about {_long((now - self._t0) / (k - self._k0) * (n - k))} left"
+
+
+def estimate_size(segments: list[Segment], wins: list, seconds: float, vs: VideoSettings, shaders: ShaderLibrary, bpm: float = 0.0,
+                  cuts: list[float] | None = None, texture_audio=None, texture_sr: int = SR, progress=None, cancel=None, budget: float = 30.0) -> tuple[float, dict]:
+    """About how many bytes the video will take, from a second and a half of up to fourteen places in it, encoded as
+    the video will be. -> (bytes, {frame where a song starts: bytes a second from there})"""
+    say = progress or (lambda msg, frac: None)
+    w, h = (int(vs.width) // 2 * 2), (int(vs.height) // 2 * 2)
+    fps, n_seg = vs.fps, len(segments)
+    ends = [sg.start for sg in segments[1:]] + [seconds]
+    kinds: dict[str, list[int]] = {}
+    for i, sg in enumerate(segments):
+        kinds.setdefault(sg.key(), []).append(i)
+    if len(kinds) <= 14:
+        some = max(1, min(5, round(14 / len(kinds))))
+        picks = sorted({v[int(i)] for v in kinds.values() for i in np.linspace(0, len(v) - 1, min(some, len(v))).round()})
+    else:
+        picks = sorted({int(i) for i in np.linspace(0, n_seg - 1, 14).round()})
+    if len(kinds) == 1 and n_seg < 6:                            # (one picture for a few songs: look at more of it)
+        spots = [(i, segments[i].start + (ends[i] - segments[i].start) * f) for i in picks for f in (.35, .7)]
+    else:
+        spots = [(i, segments[i].start + (ends[i] - segments[i].start) * .55) for i in picks]
+    spots = spots[:14]
+    each = max(24, int(1.6 * fps))
+    comp = FrameComposer(segments, wins, seconds, vs, shaders, bpm)
+    r = GLRenderer(w, h, AudioTexture(texture_audio, texture_sr), fps=fps)
+    frames, picture = _picture_cmd(w, h, fps, vs)
+    lines: list[bytes] = []
+    keys = ",".join(f"{max(0.0, j * each - .4) / fps:.6f}" for j in range(len(spots)))
+    enc = None
+    done = 0
+    t0 = time.monotonic()
+    try:
+        enc = _Encoder([audio_io.ffmpeg(), "-v", "error", "-nostdin", *frames, *picture, "-force_key_frames", keys, "-f", "framecrc", "-"], lines.append)
+        for j, (i, t) in enumerate(spots):
+            if cancel and cancel():
+                raise Cancelled("Cancelled")
+            if j > 2 and time.monotonic() - t0 > budget:
+                break
+            say(f"looking at {j + 1} of {len(spots)}", j / len(spots))
+            sh = comp.shader_of[i]
+            if sh.passes or sh.is_engine:                        # (these build their picture up over time)
+                for q in range(18):
+                    comp.draw(r, max(0.0, t - (18 - q) / fps), q)
+            for q in range(each):
+                enc.write(comp.draw(r, min(seconds, t + q / fps), int(t * fps) + q))
+            done += 1
+        enc.finish()
+    except BaseException:
+        if enc is not None:
+            enc.kill()
+        raise
+    finally:
+        r.release()
+    first, rest = [0.0] * len(spots), [[] for _ in spots]
+    for x in b"".join(lines).decode(errors="replace").splitlines():
+        if x.startswith("#") or x.count(",") < 5:
+            continue
+        a = [v.strip() for v in x.split(",")]
+        j = int(a[2]) // each
+        if 0 <= j < len(spots):
+            if int(a[2]) % each == 0:
+                first[j] = float(a[4])
+            else:
+                rest[j].append(float(a[4]))
+    rate = {}
+    for j in range(done):
+        if rest[j]:
+            rate.setdefault(spots[j][0], []).append(float(np.mean(rest[j])) * fps + first[j] * fps / 200)
+    if not rate:
+        return 0.0, {}
+    known = {i: float(np.mean(v)) for i, v in rate.items()}
+    by_kind = {segments[i].key(): float(np.mean([known[q] for q in known if segments[q].key() == segments[i].key()])) for i in known}
+    whole = float(np.mean(list(known.values())))
+    of = [by_kind.get(sg.key(), whole) + 41_500 for sg in segments]    # (and the sound)
+    total = sum(v * (b - sg.start) for v, sg, b in zip(of, segments, ends))
+    starts = [sg.start for sg in segments]
+    out = {}
+    for c in [0.0, *(cuts if cuts is not None else starts[1:])]:
+        out[int(round(c * fps))] = of[max(0, int(np.searchsorted(starts, c + 1e-6, side="right")) - 1)]
+    return total, out
+
+
+def worth_checking(seconds: float, vs: VideoSettings) -> bool:
+    """Could a video of this length come near the limit at all? (A short one can't, however busy its picture is.)"""
+    return seconds * vs.width * vs.height * vs.fps * 2.2 / 8 > LIMIT
+
+
+def parts_for(size: float) -> int:
+    """How many files a video of about this size takes (parts end where songs do, so they aren't quite full)."""
+    return 1 if size < LIMIT * .93 else max(2, math.ceil(size / (LIMIT * .90)))
+
+
 def render_segments(segments: list[Segment], wins: list, seconds: float, out_path, vs: VideoSettings,
                     shaders: ShaderLibrary, audio_path, texture_audio: np.ndarray | None = None,
-                    texture_sr: int = SR, progress=None, cancel=None, bpm: float = 0.0) -> dict:
+                    texture_sr: int = SR, progress=None, cancel=None, bpm: float = 0.0, cuts: list[float] | None = None,
+                    rates: dict | None = None) -> dict:
     """The shared video renderer used by mixes and by the visualization studio.
 
     wins[i-1] = (fade_start, fade_end) of the visual cross-fade into segments[i].
-    audio_path is muxed as the soundtrack; texture_audio only feeds music-reactive shaders."""
+    audio_path is muxed as the soundtrack; texture_audio only feeds music-reactive shaders.
+    A video of more than 4 GB is saved in parts, each beginning at one of `cuts` (seconds; else where a segment starts).
+    rates: what estimate_size found."""
     out_path = Path(out_path)
     w, h = (int(vs.width) // 2 * 2), (int(vs.height) // 2 * 2)
     say = progress or (lambda msg, frac: None)
@@ -1416,29 +1656,28 @@ def render_segments(segments: list[Segment], wins: list, seconds: float, out_pat
     n_frames = int(math.ceil(seconds * vs.fps))
     comp = FrameComposer(segments, wins, seconds, vs, shaders, bpm)
     r = GLRenderer(w, h, AudioTexture(texture_audio, texture_sr), fps=vs.fps)
-    enc = None
+    film, clock = None, TimeLeft()
+    places = [int(round(c * vs.fps)) for c in (cuts if cuts is not None else [sg.start for sg in segments[1:]])]
     try:
-        enc = _Encoder(_encode_cmd(w, h, vs.fps, audio_path, out_path, vs))
+        film = _Film(lambda f, start: _encode_cmd(w, h, vs.fps, audio_path, f, vs, start), out_path, vs.fps, n_frames, places, rates)
         for k in range(n_frames):
             if k % 8 == 0:
                 check()
-                say(f"rendering video {k}/{n_frames}", k / max(1, n_frames))
-            enc.write(comp.draw(r, k / vs.fps, k))
-        enc.finish()
+                say(f"rendering video {k}/{n_frames}{clock.left(k, n_frames)}", k / max(1, n_frames))
+            film.write(comp.draw(r, k / vs.fps, k))
+        film.finish()
     except BaseException:
-        if enc is not None:
-            enc.kill()
-        if out_path.exists():
-            try:
-                out_path.unlink()
-            except OSError:
-                pass
+        if film is not None:
+            film.kill()
         raise
     finally:
         warnings = list(r.warnings)
         r.release()
+    old = film.left_over()
+    if old:
+        warnings.append(f"{old[0].name}" + (f" to {old[-1].name} are" if len(old) > 1 else " is") + " from an earlier export and not part of this one.")
     say("done", 1.0)
-    return {"video": str(out_path), "seconds": seconds, "frames": n_frames, "warnings": warnings,
+    return {"video": str(film.files[0]), "videos": [str(f) for f in film.files], "seconds": seconds, "frames": n_frames, "warnings": warnings,
             "visuals": [(Path(sg.video).name if sg.video else s.name) for s, sg in zip(comp.shader_of, segments)]}
 
 
@@ -1472,9 +1711,10 @@ class _AsPath:
 
 def render_video(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str], out_path,
                  vs: VideoSettings | None = None, shaders: ShaderLibrary | None = None,
-                 audio=None, progress=None, cancel=None, extra: dict | None = None) -> dict:
+                 audio=None, progress=None, cancel=None, extra: dict | None = None, rates: dict | None = None) -> dict:
     """Render the whole mix to an mp4 (`extra` = the session's extra, which holds the covers you chose). `audio` is
-    the already rendered mix, as an array or a saved file (audio_io.Sound); else it is rendered here."""
+    the already rendered mix, as an array or a saved file (audio_io.Sound); else it is rendered here. More than 4 GB of
+    video is saved in parts, which begin at the cue sheet's marks (rates: what estimate_video found)."""
     from .render import save_mix
 
     vs = vs or VideoSettings()
@@ -1497,11 +1737,29 @@ def render_video(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, s
             from . import songinfo
             covers = songinfo.overrides(extra, tmp) if extra else None
             segs, wins = build_mix_segments(plan, lib, paths, vs, shaders, tmp, seconds, covers)
+            from .cue import tracklist
             return render_segments(segs, wins, seconds, out_path, vs, shaders, sound.path, sound, SR,
-                                   progress=lambda m, f: say(m, 0.3 + 0.7 * f), cancel=cancel, bpm=plan.master_bpm)
+                                   progress=lambda m, f: say(m, 0.3 + 0.7 * f), cancel=cancel, bpm=plan.master_bpm,
+                                   cuts=[row["cue"] for row in tracklist(plan, lib)[1:]], rates=rates)
         finally:
             if sound is not audio:
                 sound.close()
+
+
+def estimate_video(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str], vs: VideoSettings, shaders: ShaderLibrary,
+                   progress=None, cancel=None, extra: dict | None = None) -> tuple[float, dict]:
+    """About how big the mix's video will be (see estimate_size). -> (0, {}) for one that can't come near the limit."""
+    from .cue import tracklist
+    slots = timeline(plan)
+    seconds = slots[-1].end / SR if slots else 0.0
+    if not worth_checking(seconds, vs):
+        return 0.0, {}
+    with tempfile.TemporaryDirectory(prefix="lmm-size-", ignore_cleanup_errors=True) as tmp:
+        from . import songinfo
+        covers = songinfo.overrides(extra, tmp) if extra else None
+        segs, wins = build_mix_segments(plan, lib, paths, vs, shaders, tmp, seconds, covers)
+        return estimate_size(segs, wins, seconds, vs, shaders, plan.master_bpm, [row["cue"] for row in tracklist(plan, lib)[1:]],
+                             progress=progress, cancel=cancel)
 
 
 def build_mix_segments(plan: MixPlan, lib: dict, paths: dict, vs: VideoSettings, shaders: ShaderLibrary,

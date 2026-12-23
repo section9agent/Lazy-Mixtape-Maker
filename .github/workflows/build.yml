@@ -17,7 +17,26 @@ env:
   # packaging/jaguar/virtualjaguar-lmm.patch (the music goes in through the Jaguar's I2S input).
   VJ_COMMIT: cf21e71681b244439e17762811c52b12cd534c64
 jobs:
+  wanted:
+    # Publishing a draft release makes its tag, and that tag would start all of this once more, for nothing.
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      - id: look
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          BUILD=true
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && gh api "repos/$REPO/releases/tags/${GITHUB_REF_NAME}" --silent 2>/dev/null; then
+            echo "${GITHUB_REF_NAME} is already published: nothing to build."; BUILD=false
+          fi
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
   build:
+    needs: wanted
+    if: needs.wanted.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:

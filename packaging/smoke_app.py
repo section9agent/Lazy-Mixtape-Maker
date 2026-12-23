@@ -1,4 +1,4 @@
-"""Check a packaged app: analyse two made-up songs, mix them, save the mix, and open the window.
+"""Check a packaged app: analyse two made-up songs, mix them, save the mix, open the window, and make a DVD.
 
     python packaging/smoke_app.py <path to the packaged LazyMixtapeMaker program>
 
@@ -18,6 +18,39 @@ sys.path[:0] = [str(Path(__file__).resolve().parent.parent), str(Path(__file__).
 import synth  # noqa: E402
 
 BODY = [("intro", 4), ("verse", 8), ("chorus", 8), ("outro", 4)]
+
+
+def disc(app: str, session: Path, work: Path, env: dict) -> bool:
+    """A DVD of the mix, with the program's own ffmpeg, menu pictures and lettering. (Where there's no OpenGL, as on GitHub's
+    Windows computers, nothing can be drawn: there it's only checked that everything it needs is in the package.)"""
+    s = json.loads(session.read_text(encoding="utf-8"))
+    s.setdefault("extra", {})["video"] = {"width": 320, "height": 180, "fps": 30, "mode": "single", "single_shader": "builtin:plasma"}
+    small, iso = work / "small.lmm", work / "disc.iso"
+    small.write_text(json.dumps(s), encoding="utf-8")
+    package = Path(app).resolve().parent.parent
+    ffmpeg = [p for p in package.rglob("ffmpeg*") if p.is_file() and p.stat().st_size > 5e6]
+    there = {kind: len({p.name for p in package.rglob(f"menus/{kind}")}) for kind in ("*.glsl", "fonts/*.ttf", "fonts/LICENSES.txt", "thumbs/*.jpg")}
+    print("menu files:", there)
+    if not ffmpeg or min(there.values()) < 1 or there["thumbs/*.jpg"] < 50 or there["fonts/*.ttf"] < 50:
+        print("disc: something was left out of the package; ffmpeg:", ffmpeg)
+        return False
+    can = subprocess.run([str(ffmpeg[0]), "-hide_banner", "-encoders"], capture_output=True, text=True).stdout.split()
+    need = ["mpeg2video", "ac3", "pcm_dvd", "pcm_bluray", "libx264", "libx264rgb", "aac"]
+    print("ffmpeg:", ffmpeg[0].name, "missing:", [n for n in need if n not in can])
+    if any(n not in can for n in need):
+        return False
+    try:
+        from lazy_mixtape_maker.visuals import make_context
+        make_context().release()
+    except Exception as e:  # noqa: BLE001
+        print("disc: no OpenGL here, so it can't be tried:", str(e)[:200])
+        return True
+    t0 = time.time()
+    r = subprocess.run([app, "disc", str(small), "-o", str(iso), "--menu", "radio", "--tv", "pal"], env=env, timeout=1500, capture_output=True, text=True)
+    size = iso.stat().st_size if iso.exists() else 0
+    said = (r.stdout or "") + (r.stderr or "")
+    print("disc: exit code", r.returncode, f"after {time.time() - t0:.0f} s, {size / 1e6:.0f} MB", said[-1500:])
+    return r.returncode == 0 and size > 2e7 and b"VIDEO_TS" in iso.open("rb").read(1 << 20)
 
 
 def main(app: str) -> int:
@@ -57,6 +90,8 @@ def main(app: str) -> int:
         if not ok or "Traceback" in said:
             ok = False
             print(said[-3000:])
+    if ok:
+        ok = disc(app, session, work, env)
     print("SMOKE TEST", "PASSED" if ok else "FAILED")
     return 0 if ok else 1
 

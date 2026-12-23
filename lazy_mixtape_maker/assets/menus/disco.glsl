@@ -1,0 +1,17 @@
+vec3 lamp(float r){ return r < .3 ? vec3(1., .32, .72) : r < .55 ? vec3(.35, .72, 1.) : r < .8 ? vec3(1., .80, .42) : vec3(.72, .45, 1.); }
+void mainImage(out vec4 o, in vec2 f){
+  vec2 u = (f - .5*iResolution.xy)/iResolution.y, b = vec2(.52, .10), p = u - b; float R = .255, l = length(p); vec3 c = mix(vec3(.20, .035, .25), vec3(.035, .012, .075), smoothstep(.0, 1.25, length(p*vec2(.8, 1.)))); 
+  c += vec3(.55, .08, .35)*.35*exp(-pow((u.y + .55)*3.2, 2.)); 
+  // the dots of light that sweep over the walls
+  for (int k = 0; k < 2; k++){ float fk = float(k); vec3 v = normalize(vec3(p, .42 + .16*fk)); float lon = atan(v.x, v.z)/TAU + turns(k == 0 ? 1. : 1.)*(k == 0 ? 1. : -1.), lat = asin(v.y)/PI + .5; vec2 n = vec2(30. - 6.*fk, 13. - 2.*fk), g = vec2(lon, lat)*n, id = vec2(mod(floor(g.x), n.x), floor(g.y)); vec2 q = fract(g) - .5 - (h22(id + 7.*fk) - .5)*.45; float r = h21(id + 3.*fk); float d = length(max(abs(q) - vec2(.10, .12)*(.6 + .5*r), 0.)); c += lamp(h21(id*1.7 + fk))*smoothstep(.16 - .05*fk, .0, d)*step(.25, r)*(.55 - .22*fk)*(.7 + .3*bass())*smoothstep(.0, .25, l - R*.9); }
+  // spots, from the corners to the ball
+  for (int i = 0; i < 4; i++){ float fi = float(i); vec2 a = vec2(i < 2 ? -1.02 : 1.0, mod(fi, 2.) < .5 ? .56 : .30), d = b - a, q = u - a; float t = dot(q, d)/dot(d, d), w = abs(dot(q, normalize(vec2(-d.y, d.x)))); float sw = .5 + .5*sin(TAU*(turns(2. + fi) + fi*.27)); if (t > 0. && t < 1.05) c += lamp(fi*.27 + .02)*exp(-w*w/pow(.012 + .05*(1. - abs(t - .5)), 2.)*.7)*.26*(.35 + .65*sw)*(1. - .3*t); }
+  c = mix(c, vec3(.55), fill(box(u - vec2(b.x, .47), vec2(.0016, .14)))); c = mix(c, vec3(.62, .62, .68)*(.5 + .8*smoothstep(-.03, .03, p.x + p.y - R)), fill(rbox(p - vec2(0., R + .012), vec2(.030, .014), .005)));
+  c += vec3(1., .75, .95)*.28*exp(-max(l - R, 0.)*9.);
+  if (l < R + .004){ float z = sqrt(max(0., R*R - l*l))/R; vec3 n = vec3(p/R, z); float lat = asin(clamp(n.y, -1., 1.)), rows = 26., ri = floor(lat/PI*rows), rl = (ri + .5)/rows*PI, cols = max(3., floor(54.*cos(rl))); float lon = atan(n.x, n.z) + TAU*turns(1.), ci = floor(lon/TAU*cols), cl = (ci + .5)/cols*TAU - TAU*turns(1.); vec3 m = vec3(cos(rl)*sin(cl), sin(rl), cos(rl)*cos(cl)); float r = h21(vec2(mod(ci, cols), ri)); m = normalize(m + (vec3(r, h11(r*91.), h11(r*37.)) - .5)*.10);
+    vec3 e = reflect(vec3(0., 0., -1.), m), k = vec3(.05, .035, .09) + .16*(.5 + .5*e.y)*vec3(.7, .6, 1.); k += lamp(fract(r*7.3))*pow(max(vn(e.xy*3.1 + e.z*2.3 + 5.) - .30, 0.), 2.)*3.4; for (int i = 0; i < 5; i++){ float fi = float(i); vec3 L = normalize(vec3(cos(fi*2.4 + .5)*1.1, sin(fi*1.9 + .8), .9)); k += lamp(fract(fi*.27 + .02))*pow(max(dot(e, L), 0.), 26.)*2.6; }
+    vec2 gp = vec2(fract(lon/TAU*cols), fract(lat/PI*rows)); vec2 q = min(gp, 1. - gp); float gap = smoothstep(.02, .12, min(q.x, q.y)); k *= .25 + .75*gap; k *= .45 + .75*z; c = mix(c, k, fill(l - R)); }
+  // stars where the ball sparkles
+  for (int i = 0; i < 5; i++){ float fi = float(i), t = fract(turns(6.) + fi*.2), n = floor(turns(6.) + fi*.2) + fi*13.; vec2 h = h22(vec2(mod(n, 6. + fi*13.), fi*3.7)); vec2 q = p - (h - .5)*R*1.45; float a = sin(PI*t); a *= a; float s = exp(-abs(q.x)*130.)*exp(-abs(q.y)*18.) + exp(-abs(q.y)*130.)*exp(-abs(q.x)*18.) + .7*exp(-length(q)*70.); c += vec3(1., .95, .98)*s*a*1.1; }
+  float fl = -.36 - .04*sin(u.x*2.); c = mix(c, c*.75 + vec3(.10, .02, .10), .0); c *= 1. - .28*dot(u, u); c += .015*grain(f); o = vec4(clamp(c, 0., 1.), 1.);
+}

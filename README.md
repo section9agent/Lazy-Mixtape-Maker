@@ -4,7 +4,8 @@ An offline auto-DJ for your own music. Point it at a folder of songs and it work
 **tempo, key and parts** (intro / verse / chorus / bridge / outro), puts the songs in a smooth order,
 **beat-matches and key-matches** them, and blends the lot into one seamless mixtape, with a
 **cue sheet** marking where each song begins. Then you can fix anything you don't like, save the
-session, and export audio (WAV / MP3 320 / FLAC) and an **MP4 video** with Shadertoy visuals.
+session, and export audio (WAV / MP3 320 / FLAC), an **MP4 video** with Shadertoy visuals, and a **DVD or Blu-ray**
+with a menu (50 styles) and a chapter for every song.
 
 Everything runs on your computer. Nothing is uploaded and no internet is needed (the only optional
 online feature is fetching a shader by its Shadertoy link; pasting its code works offline).
@@ -44,6 +45,8 @@ Actions tab, or push a `v*` tag).
    *I choose per song*, or *one visual for the whole video*. Visuals cross-fade exactly like the audio, and
    the current song's cover art, artist and title sit in the lower-left corner.
 
+   It can also make a **DVD** or **Blu-ray** image (`.iso`) instead, with a moving menu (*Play All*, *Song Select*) and the cue sheet's marks
+   as chapters. A video that would be bigger than 4 GB is saved in parts.
 7. **Shader library** tab: every visual with a live animated preview, rename, “suits calm / medium / intense songs”, code viewer, import, export and remove.
    Per-song choices in *random* and *the app chooses* modes draw from the whole library (no immediate repeats, every visual gets a turn); **Pick different random visuals** reshuffles.
 
@@ -102,6 +105,7 @@ lmm show mix.lmm                                    # tracklist, transitions, ef
 lmm edit mix.lmm move 3 1 | remove 2 | transition 1 --type crossfade --beats 16 | fx-add 2 echo ...
 lmm render mix.lmm -o again.wav --library "D:/Music"
 lmm video  mix.lmm -o mix.mp4 --mode random         # or --visual "Aurora", --add-shader file.glsl
+lmm disc   mix.lmm -o mix.iso --menu cassette       # a DVD; --kind bluray, --size, --list-menus
 ```
 
 ## How it works (and its limits)

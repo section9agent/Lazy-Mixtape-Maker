@@ -797,12 +797,4 @@ def save_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str],
     except BaseException:
         w.discard()
         raise
-    k = 2
-    while True:
-        try:
-            part.replace(out_path)
-            return out_path, w.frames / sr
-        except PermissionError:
-            if k > 20:
-                raise
-            out_path, k = part.with_name(f"{part.name[:-len('.part' + part.suffix)]} ({k}){part.suffix}"), k + 1
+    return audio_io.put_in_place(part, out_path), w.frames / sr

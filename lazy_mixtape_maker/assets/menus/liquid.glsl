@@ -1,0 +1,8 @@
+void mainImage(out vec4 o, in vec2 f){
+  vec2 u = (f - .5*iResolution.xy)/iResolution.y; float T = TAU*turns(1.); vec2 r = round_(.62); vec2 p = u*(1.5 - .035*bass()); vec2 q = vec2(fbm(p + r), fbm(p + vec2(5.2, 1.3) - r)); vec2 s = vec2(fbm(p + 2.6*q + vec2(1.7, 9.2) + r*.7), fbm(p + 2.6*q + vec2(8.3, 2.8) - r*.7)); float n = fbm(p + 2.9*s), k = n*2.4 + q.x*1.3 + turns(1.);
+  vec3 a = vec3(.98, .16, .36), b = vec3(1., .62, .05), d = vec3(.36, .10, .72), e = vec3(.02, .56, .66); float h = fract(k)*4.; vec3 c = h < 1. ? mix(a, b, smoothstep(.25, .75, h)) : h < 2. ? mix(b, e, smoothstep(.25, .75, h - 1.)) : h < 3. ? mix(e, d, smoothstep(.25, .75, h - 2.)) : mix(d, a, smoothstep(.25, .75, h - 3.)); c *= .62 + .75*smoothstep(.15, .85, n); 
+  float rim = abs(fract(k*4. + .5) - .5); c *= .42 + .58*smoothstep(.0, .10, rim); c += vec3(1., .92, .7)*.22*smoothstep(.10, .17, rim)*smoothstep(.27, .17, rim);
+  // drops of oil that swim on it
+  for (int i = 0; i < 18; i++){ float fi = float(i); vec2 g = h22(vec2(fi, 4.)); float R = .022 + .085*pow(h11(fi*2.7), 2.2); vec2 z = u - vec2((g.x - .5)*1.85, (g.y - .5)*1.05) - .055*vec2(sin(T*(1. + mod(fi, 2.)) + fi), cos(T + fi*1.7)); z += .010*vec2(sin(z.y*40. + T*2. + fi), cos(z.x*40. + fi)); float l = length(z); vec3 m = mod(fi, 4.) < .5 ? b : mod(fi, 4.) < 1.5 ? e : mod(fi, 4.) < 2.5 ? a : vec3(.95, .90, .30); float in_ = fill(l - R); c = mix(c, mix(m*1.02, c*m*1.7, .45)*(.72 + .42*smoothstep(R, .0, l)), in_*.92); c *= 1. - .62*smoothstep(.0055, .001, abs(l - R)); c += .32*smoothstep(R*.36, .0, length(z - vec2(-R*.35, R*.40)))*in_; }
+  c = mix(c, c*c*(3. - 2.*c), .35); c *= 1.02 - .30*dot(u, u); o = vec4(clamp(c, 0., 1.), 1.);
+}

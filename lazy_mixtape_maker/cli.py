@@ -31,6 +31,32 @@ def _done():
         sys.stderr.write("\r" + " " * 100 + "\r")
 
 
+def _missing(s: Session) -> None:
+    miss = s.missing()
+    if miss:
+        sys.exit("Cannot find: " + ", ".join(a.title for a in miss) + "\nUse --library <folder> to point at your copy of the songs.")
+
+
+def _find_visual(shaders, name: str):
+    match = [x for x in shaders.all() if name.lower() in (x.id.lower(), x.name.lower())]
+    if not match:
+        sys.exit("No visual called '%s'. Available: %s" % (name, ", ".join(x.name for x in shaders.all())))
+    return match[0]
+
+
+def _say_parts(size: float) -> None:
+    """Before a video is rendered: say so if it's going to be more than one file."""
+    from .video import parts_for
+    n = parts_for(size) if size else 1
+    if n > 1:
+        print(f"This video will be about {size / 1e9:.1f} GB, so it'll be saved in about {n} parts of up to 4 GB, each beginning with a new song.")
+
+
+def _videos(res: dict) -> str:
+    files = res.get("videos") or [res["video"]]
+    return files[0] if len(files) == 1 else f"in {len(files)} parts:\n  " + "\n  ".join(files) + "\n "
+
+
 def _fmt(sec):
     sec = int(sec)
     return f"{sec // 60}:{sec % 60:02d}"
@@ -99,13 +125,11 @@ def cmd_render(args):
 
 
 def cmd_video(args):
-    from .video import MODES, VideoSettings, attach_to_session, render_video, restore_from_session
+    from .video import estimate_video, render_video, restore_from_session, worth_checking
     from .visuals import ShaderLibrary
 
     s = load_session(args.session, args.library or [])
-    miss = s.missing()
-    if miss:
-        sys.exit("Cannot find: " + ", ".join(a.title for a in miss) + "\nUse --library <folder> to point at your copy of the songs.")
+    _missing(s)
     shaders = ShaderLibrary()
     vs = restore_from_session(s, shaders)
     for path in args.add_shader or []:
@@ -116,20 +140,72 @@ def cmd_video(args):
     if args.mode:
         vs.mode = args.mode
     if args.visual:
-        match = [x for x in shaders.all() if args.visual.lower() in (x.id.lower(), x.name.lower())]
-        if not match:
-            sys.exit("No visual called '%s'. Built in: %s" % (args.visual, ", ".join(x.name for x in shaders.all())))
-        vs.single_shader = match[0].id
-        vs.mode = "single"
+        vs.single_shader, vs.mode = _find_visual(shaders, args.visual).id, "single"
     vs.width, vs.height, vs.fps = args.width, args.height, args.fps
     if args.seed is not None:
         vs.seed = args.seed
     if args.no_overlay:
         vs.show_overlay = False
-    cb = _progress()
-    res = render_video(s.plan, s.library, s.paths, args.output, vs, shaders, progress=cb, extra=s.extra)
+    cb, rates = _progress(), None
+    if worth_checking(cuemod.tracklist(s.plan, s.library)[-1]["end"], vs):
+        size, rates = estimate_video(s.plan, s.library, s.paths, vs, shaders, progress=cb, extra=s.extra)
+        _done()
+        _say_parts(size)
+    res = render_video(s.plan, s.library, s.paths, args.output, vs, shaders, progress=cb, extra=s.extra, rates=rates)
     _done()
-    print(f"Video written: {res['video']}  ({_fmt(res['seconds'])}, visuals: {', '.join(res['visuals'])})")
+    print(f"Video written: {_videos(res)}  ({_fmt(res['seconds'])}, visuals: {', '.join(res['visuals'])})")
+    for w in res["warnings"]:
+        print("Note:", w)
+
+
+def cmd_disc(args):
+    """Make a DVD or Blu-ray image of a saved session."""
+    from .disc import author, menus
+    if args.list_menus:
+        for g, keys in menus.GROUPS.items():
+            print(f"\n{g}")
+            for k in keys:
+                print(f"  {k:12} {menus.STYLES[k].name}: {menus.STYLES[k].about}")
+        return
+    if not args.session or not args.output:
+        sys.exit("Say which session, and where to save the image with -o (or use --list-menus to see the menu styles).")
+    from .video import restore_from_session
+    from .visuals import ShaderLibrary
+    s = load_session(args.session, args.library or [])
+    _missing(s)
+    shaders = ShaderLibrary()
+    vs = restore_from_session(s, shaders)
+    out = Path(args.output)
+    out = out if out.suffix.lower() == ".iso" else out.with_name(out.name + ".iso")
+    rows = cuemod.tracklist(s.plan, s.library)
+    d = author.DiscSettings.from_dict({**(s.extra.get("disc") or {}), "kind": args.kind})
+    if args.size:
+        if args.size not in author.SIZES[args.kind]:
+            sys.exit(f"A {author.KINDS[args.kind]} is one of these sizes: " + ", ".join(author.SIZES[args.kind]))
+        d.size = args.size
+    else:
+        d.size = author.usual_size(args.kind, rows[-1]["end"] if rows else 0.0, len(rows))
+    d.tv = args.tv.upper() if args.tv else d.tv if s.extra.get("disc") else author.usual_tv()
+    d.picture = args.picture or d.picture
+    c = d.menu
+    for name, v in (("style", args.menu), ("title", args.title), ("letters", args.letters), ("accent", args.colour)):
+        if v is not None:
+            setattr(c, name, v)
+    if args.background:
+        c.style, c.picture = "own", str(Path(args.background).resolve())
+    if args.visual:
+        c.visual = _find_visual(shaders, args.visual).id
+    if args.no_artists:
+        c.artists = False
+    if args.music == "none":
+        c.music = "none"
+    elif args.music and args.music.isdigit():
+        c.music, c.music_song = "song", int(args.music)
+    elif args.music:
+        c.music, c.music_file = "file", str(Path(args.music).resolve())
+    res = author.make_disc(d, s.plan, s.library, s.paths, out, out.stem, vs, shaders, progress=_progress(), extra=s.extra)
+    _done()
+    print(f"{author.KINDS[args.kind]} image written: {res['image']}  ({res['bytes'] / author.GB:.2f} GB, {_fmt(res['seconds'])}, {res['chapters']} chapters)")
     for w in res["warnings"]:
         print("Note:", w)
 
@@ -159,10 +235,7 @@ def cmd_studio(args):
     if args.mode:
         vs.mode = args.mode
     if args.visual:
-        match = [x for x in shaders.all() if args.visual.lower() in (x.id.lower(), x.name.lower())]
-        if not match:
-            sys.exit("No visual called '%s'. Available: %s" % (args.visual, ", ".join(x.name for x in shaders.all())))
-        vs.single_shader, vs.mode = match[0].id, "single"
+        vs.single_shader, vs.mode = _find_visual(shaders, args.visual).id, "single"
     if args.width: vs.width = args.width
     if args.height: vs.height = args.height
     if args.fps: vs.fps = args.fps
@@ -174,9 +247,13 @@ def cmd_studio(args):
         print(f"Project saved: {args.save_project}")
     if not args.output:
         return
-    res = studio.render_studio(p, args.output, shaders, progress=_progress())
+    cb = _progress()
+    size, rates = studio.estimate_studio(p, shaders, cb)
     _done()
-    print(f"Video written: {res['video']}  ({_fmt(res['seconds'])}, visuals: {', '.join(res['visuals'])})")
+    _say_parts(size)
+    res = studio.render_studio(p, args.output, shaders, progress=cb, rates=rates or None)
+    _done()
+    print(f"Video written: {_videos(res)}  ({_fmt(res['seconds'])}, visuals: {', '.join(res['visuals'])})")
     for w in res["warnings"]:
         print("Note:", w)
 
@@ -338,6 +415,25 @@ def build_parser():
     v.add_argument("--no-overlay", action="store_true", help="leave out the cover / artist / title card")
     v.set_defaults(fn=cmd_video)
 
+    d = sub.add_parser("disc", help="make a DVD or Blu-ray image (.iso) of a saved session, with a menu and a chapter for every song")
+    d.add_argument("session", nargs="?")
+    d.add_argument("-o", "--output", help="output .iso")
+    d.add_argument("--kind", choices=["dvd", "bluray"], default="dvd")
+    d.add_argument("--size", help="4.7 or 8.5 (GB) for a DVD, 25 or 50 for a Blu-ray (default: the smallest the mix looks good on)")
+    d.add_argument("--tv", choices=["ntsc", "pal"], help="the TV system (default: your country's)")
+    d.add_argument("--picture", choices=["1080i60", "1080p24", "720p60"], help="Blu-ray only")
+    d.add_argument("--menu", metavar="STYLE", help="the menu's style: see --list-menus")
+    d.add_argument("--list-menus", action="store_true", help="print the menu styles and stop")
+    d.add_argument("--title", help="the title in the menu (default: the name of the image)")
+    d.add_argument("--background", help="your own picture or video behind the menu")
+    d.add_argument("--letters", help="the lettering on your own background, or on --menu covers / visuals")
+    d.add_argument("--colour", "--color", metavar="#RRGGBB", help="the colour of the chosen song, for the same")
+    d.add_argument("--visual", help="the visual behind --menu visuals")
+    d.add_argument("--music", help="the menu's music: a song's number in the mix, a music file, or none (default: the app picks)")
+    d.add_argument("--no-artists", action="store_true", help="only the titles in the list of songs")
+    d.add_argument("--library", action="append")
+    d.set_defaults(fn=cmd_disc)
+
     st = sub.add_parser("studio", help="make a video for an existing mixtape audio file (+ optional cue sheet)")
     st.add_argument("audio", nargs="?", help="mp3 / wav / flac / m4a")
     st.add_argument("-o", "--output", help="output .mp4")
@@ -410,7 +506,9 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         args.fn(args)
-    except (audio_io.AudioError, ValueError, KeyError, IndexError) as ex:
+    except Exception as ex:                             # noqa: BLE001 - (what can be explained in a line is)
+        if not isinstance(ex, (audio_io.AudioError, ValueError, KeyError, IndexError, OSError)) and type(ex).__name__ not in ("DiscError", "ShaderError"):
+            raise
         _done()
         sys.exit(f"Error: {ex}")
 

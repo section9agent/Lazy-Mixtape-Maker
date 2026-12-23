@@ -1,30 +1,24 @@
-# Lazy Mixtape Maker 7.0
+# Lazy Mixtape Maker 7.1
 
-This version is about speed and memory. Your sessions and settings work as before, and your mixes sound the same, apart from the fixes below.
+You can now put your mix on a DVD or a Blu-ray, with a menu. Your sessions and settings work as before.
 
-## Much lighter on memory
-- **Exporting**: the mix is saved as it's made, a few seconds at a time. An hour of mix used to need about 5 GB of memory; now a mix of any length needs about 0.3 GB, takes about half as long, and needs no disk space besides the file itself. If you cancel, the export you had before is still there.
-- **Playing**: a mix of several hours plays with the same small amount of memory as a short one.
-- **Adding songs**: each song is analysed about 4 times faster with less than half the memory, and two or three songs at the same time on most computers. Files of an hour or more can be added too.
-- **Mashup Studio**: only the stems a mashup uses are kept in memory. **Visualization Studio**: the sound is read from the disk as it's needed, so files of any length work.
+## DVDs and Blu-rays
+**Export video** now asks what you'd like to make: a video file, a **DVD** or a **Blu-ray**.
+- **Pick a menu style.** There are 50, all moving: neon and synthwave, tapes, records and old machines, liminal places, signs and print. There's also a wall of your covers, one of the mix's own visuals, or **your own picture or video** as the background. A live preview shows the menu as it'll be, and you can click through it.
+- **The menu has Play All and Song Select.** Song Select lists every song in the mix, and playing one starts the mix from there.
+- **Chapters follow your cue sheet**, wherever you've set the cue points. The player's Next and Previous keys go from song to song.
+- **Create Disc makes one `.iso` file** in your project's exports folder (or wherever you choose), named after your project. Burn it with any program that burns disc images, or open it in VLC to try it first.
+- **Disc sizes**: 4.7 GB and 8.5 GB for DVD, 25 GB and 50 GB for Blu-ray. The app shows how good the picture will be on each one before you start.
+- DVDs can be NTSC or PAL. Blu-rays can be Full HD at 30 or 24 pictures a second, or HD at 60.
 
-## Smoother
-- Drawing a heavy visual no longer holds up the window or the sound.
-- Big mixes open, scroll, select and edit much faster.
-- The app starts faster. Thumbnails are drawn once and then kept.
-- Live previews stop while the window is minimised.
+The discs were tested in VLC and with the open-source player libraries (libdvdnav and libbluray), but not yet in a standalone player. So try the `.iso` in VLC first, or burn a rewritable disc, before you burn a stack.
 
-## Fixed
-- Play could fail or run out of memory on a mix of several hours.
-- A stutter, reverse, backspin or tape stop could go silent for a moment while playing, and echoes could be cut short. (Exports were fine.)
-- Songs in 48 kHz files (the sound of most videos, and many downloads) were out of tune and out of time when they were moved to another key.
-- Songs moved to another key could drift by a few thousandths of a second.
-- "Couldn't read the video" was listed again for every frame of a video.
-- The Shader library didn't show the visuals that came with a session you opened.
+## Videos bigger than 4 GB
+A video file now stays under 4 GB. If an export is going to be bigger, the app tells you before it starts, and saves it in parts that each begin with a new song (`My Mix - Part 1.mp4`, `My Mix - Part 2.mp4`…). This goes for **Export mix + video** and the Visualization Studio too.
 
-## Also new since 6.8
-- **Split songs into stems** tells you how many songs are already split and only splits the new ones. With **Split into 6 stems** on, songs that already have 4 stems are kept as they are, unless you choose to redo them.
-- For shader writers: `iSongBpm` (the song's own, steady tempo), `iFirstBeat` (its first downbeat) and `iDropTimes[8]` (all its drops, in advance). `LAZY_MIXTAPE_MAKER` is defined, so the same code can also run on shadertoy.com.
+## Also
+- **Colours in HD videos** are now stored the way HD players expect, so reds and greens look as they do in the preview.
+- From the command line: `lmm disc mix.lmm -o mix.iso`, and `lmm disc --list-menus` to see the menu styles.
 
 ## Downloads
 - **Windows, macOS, Linux:** the standard app.

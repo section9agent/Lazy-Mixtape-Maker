@@ -22,7 +22,7 @@ from .lazy import on_screen
 from .panels import ThumbCache, fmt_time
 from .player import AudioPlayer
 from .shader_manager import ShaderManager
-from .tasks import APP, TaskMixin
+from .tasks import APP, TaskMixin, saved_files, size_first
 from .song_info import SongInfoDialog
 from .studio_settings import StudioSettingsDialog
 from .. import songinfo
@@ -1237,16 +1237,17 @@ class StudioWindow(TaskMixin, QMainWindow):
         self.settings.setValue("last_export_dir", str(path.parent))
         proj = st.StudioProject.from_dict(self.project.to_dict())      # a copy: editing carries on meanwhile
 
-        def job(cb, cancel):
-            return st.render_studio(proj, path, self.shaders, progress=cb, cancel=cancel)
+        def go(rates):
+            def job(cb, cancel):
+                return st.render_studio(proj, path, self.shaders, progress=cb, cancel=cancel, rates=rates)
 
-        def done(res):
-            msg = f"Saved {res['video']}\nLength {fmt_time(res['seconds'])}"
-            if res["warnings"]:
-                msg += "\n\nNote:\n" + "\n".join(res["warnings"])
-            QMessageBox.information(self, APP, msg)
-
-        self.run_task("Rendering video…", job, done)
+            def done(res):
+                msg = f"Saved {saved_files(res)}\nLength {fmt_time(res['seconds'])}"
+                if res["warnings"]:
+                    msg += "\n\nNote:\n" + "\n".join(res["warnings"])
+                QMessageBox.information(self, APP, msg)
+            self.run_task("Rendering video…", job, done)
+        size_first(self, path, float(proj.duration or 0.0), proj.video, lambda cb, cancel: st.estimate_studio(proj, self.shaders, cb, cancel), go)
 
     # --------------------------------------------------------------- events
     def dragEnterEvent(self, e):
