@@ -1,5 +1,7 @@
 """DVDs and Blu-rays: the image files, the menus, whole little discs, and videos that are saved in parts."""
+import binascii
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -28,6 +30,15 @@ from lazy_mixtape_maker.studio import probe_duration  # noqa: E402
 
 SEVENZIP = next((x for x in (shutil.which(n) for n in ("7z", "7zz", "7za")) if x), None) or next(
     (str(p) for p in (Path(r"C:\Program Files\7-Zip\7z.exe"),) if p.is_file()), None)
+
+
+def sevenzip_version() -> tuple[int, int]:
+    """7-Zip learned to read the file system of Blu-rays (UDF 2.50) in 22.01; Linux and Mac packages are often older."""
+    out = subprocess.run([SEVENZIP], capture_output=True, text=True, errors="replace").stdout if SEVENZIP else ""
+    m = re.search(r"7-Zip.*?(\d+)\.(\d\d)\b", out)
+    return (int(m[1]), int(m[2])) if m else (0, 0)
+
+
 SONGS = [("Neon Harbour", "The Test Tones"), ("Última Luz – Café Ö", "Señal Débil"), ("A Song With a Name That Goes On and On and On for Far Too Long (Extended Mix)", "Somebody and the Somethings"), ("", "")]
 
 
@@ -88,6 +99,96 @@ def iso_files(image: Path) -> dict[str, tuple[int, int]]:
     return out
 
 
+class Udf:
+    """Reads an image the way the UDF standard says to: anchor, volume, partitions (Blu-ray's metadata partition too), folders."""
+
+    def __init__(self, image: Path, mirror: bool = False):
+        self.f = open(image, "rb")
+        anchor = self.tagged(self.sectors(256, SECTOR), 2, 256)
+        size, at = struct.unpack_from("<II", anchor, 16)
+        start, self.maps = {}, []
+        for k in range(size // SECTOR):
+            d = self.sectors(at + k, SECTOR)
+            ident = struct.unpack_from("<H", d)[0]
+            if ident in (0, 8):
+                break
+            self.tagged(d, ident, at + k)
+            if ident == 5:
+                start[struct.unpack_from("<H", d, 22)[0]] = struct.unpack_from("<I", d, 188)[0]
+            elif ident == 6:
+                volume = d
+        k = 440
+        for _ in range(struct.unpack_from("<I", volume, 268)[0]):
+            if volume[k] == 1:
+                self.maps.append([(start[struct.unpack_from("<H", volume, k + 4)[0]], 1 << 32)])
+            else:
+                assert volume[k + 5:k + 28] == b"*UDF Metadata Partition"
+                self.maps.append([])
+                entry = struct.unpack_from("<I", volume, k + (44 if mirror else 40))[0]
+                self.maps[-1] = [(s, n // SECTOR) for s, n in self.entry(0, entry)[1]]
+            k += volume[k + 1]
+        _, block, part = struct.unpack_from("<IIH", volume, 248)
+        root = self.tagged(self.sectors(self.where(part, block), SECTOR), 256, block)
+        _, block, part = struct.unpack_from("<IIH", root, 400)
+        self.files, self.folders = {}, []
+        self.walk(part, block, "")
+
+    def sectors(self, at: int, size: int) -> bytes:
+        self.f.seek(at * SECTOR)
+        return self.f.read(size)
+
+    @staticmethod
+    def tagged(d: bytes, ident: int, location: int) -> bytes:
+        got, _version, check, _r, _serial, crc, n, at = struct.unpack_from("<HHBBHHHI", d)
+        assert (got, at) == (ident, location) and (sum(d[:16]) - check) & 255 == check and binascii.crc_hqx(d[16:16 + n], 0) == crc
+        return d
+
+    def where(self, part: int, block: int) -> int:
+        for s, n in self.maps[part]:
+            if block < n:
+                return s + block
+            block -= n
+        raise AssertionError("outside the partition")
+
+    def entry(self, part: int, block: int) -> tuple[int, list[tuple[int, int]]]:
+        """A file's size and the pieces it lies in: [(sector, bytes)]"""
+        d = self.sectors(self.where(part, block), SECTOR)
+        ident = struct.unpack_from("<H", d)[0]
+        assert ident in (261, 266)
+        self.tagged(d, ident, block)
+        k = 168 if ident == 261 else 208
+        extra, n = struct.unpack_from("<II", d, k)
+        kind, k, out = struct.unpack_from("<H", d, 34)[0] & 7, k + 8 + extra, []
+        assert kind in (0, 1)
+        for a in range(k, k + n, 16 if kind else 8):
+            size, b = struct.unpack_from("<II", d, a)
+            if size:
+                out.append((self.where(struct.unpack_from("<H", d, a + 8)[0] if kind else part, b), size & 0x3FFFFFFF))
+        size = struct.unpack_from("<Q", d, 56)[0]
+        assert size == sum(n for _, n in out)
+        return size, out
+
+    def walk(self, part: int, block: int, name: str):
+        d = b"".join(self.sectors(s, n) for s, n in self.entry(part, block)[1])
+        k = 0
+        while k < len(d):
+            flags, n = d[k + 18], d[k + 19]
+            _, b, p = struct.unpack_from("<IIH", d, k + 20)
+            at = k + 38 + struct.unpack_from("<H", d, k + 36)[0]
+            self.tagged(d[k:], 257, struct.unpack_from("<I", d, k + 12)[0])
+            if not flags & 8:
+                text = d[at + 1:at + n].decode("latin-1" if d[at] == 8 else "utf-16-be")
+                if flags & 2:
+                    self.folders.append(name + text)
+                    self.walk(p, b, name + text + "/")
+                else:
+                    self.files[name + text] = self.entry(p, b)[1]
+            k = at + n + 3 & ~3
+
+    def read(self, name: str) -> bytes:
+        return b"".join(self.sectors(s, n) for s, n in self.files[name])
+
+
 # ------------------------------------------------------------------ the image files
 @pytest.mark.parametrize("kind", ["dvd", "bluray"])
 def test_an_image_holds_its_files(tmp_path, kind):
@@ -105,10 +206,14 @@ def test_an_image_holds_its_files(tmp_path, kind):
     assert size == len(raw) and size % SECTOR == 0
     assert raw[256 * SECTOR:256 * SECTOR + 2] == b"\x02\x00"                    # the anchor is where everyone looks for it
     assert (b"NSR02" if kind == "dvd" else b"NSR03") in raw[16 * SECTOR:40 * SECTOR]
+    for mirror in (False, True) if kind == "bluray" else (False,):
+        u = Udf(p, mirror)
+        assert {k: u.read(k) for k in u.files} == files
+        assert ("BDMV/JAR" if kind == "bluray" else "AUDIO_TS") in u.folders
     if kind == "dvd":
         found = iso_files(p)
         assert {k: raw[s * SECTOR:s * SECTOR + n] for k, (s, n) in found.items()} == files
-    if SEVENZIP:
+    if sevenzip_version() >= ((22, 1) if kind == "bluray" else (9, 20)):
         for t in ("udf",) if kind == "bluray" else ("udf", "iso"):
             r = subprocess.run([SEVENZIP, "x", f"-t{t}", "-y", f"-o{tmp_path / t}", str(p)], capture_output=True, text=True)
             assert r.returncode == 0, r.stdout + r.stderr
@@ -331,11 +436,10 @@ def test_a_bluray(app, data, mix, short_menu, tmp_path, picture, style):
     out = tmp_path / "b.iso"
     res = author.make_disc(settings("bluray", size="25", picture=picture, menu={"style": style, "picture": str(tmp_path / "me.png")}), out_path=out, **small(mix))
     assert res["chapters"] == 3 and not res["warnings"]
-    if not SEVENZIP:
-        pytest.skip("no 7-Zip here to open the image with")
-    r = subprocess.run([SEVENZIP, "x", "-tudf", "-y", f"-o{tmp_path / 'x'}", str(out)], capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
-    d = tmp_path / "x" / "BDMV"
+    disc, d = Udf(out), tmp_path / "x" / "BDMV"
+    for name in disc.files:
+        (tmp_path / "x" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "x" / name).write_bytes(disc.read(name))
     for f in ("index.bdmv", "MovieObject.bdmv", "PLAYLIST/00000.mpls", "PLAYLIST/00001.mpls", "CLIPINF/00000.clpi", "CLIPINF/00001.clpi"):
         assert (d / f).read_bytes() == (d / "BACKUP" / f).read_bytes()
     mpls = (d / "PLAYLIST/00000.mpls").read_bytes()
