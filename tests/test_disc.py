@@ -70,6 +70,27 @@ def need_gl():
         pytest.skip(f"no OpenGL available: {e}")
 
 
+PACE = []
+
+
+def need_quick_gl():
+    """For tests that draw thousands of pictures. GitHub's Macs have no graphics card and take a second or so for each: there,
+    making a disc is left to the check of the finished app (and to the test whose pictures don't need drawing)."""
+    need_gl()
+    if not PACE:
+        from lazy_mixtape_maker.video import AudioTexture, GLRenderer
+        from lazy_mixtape_maker.visuals import BUILTIN
+        r = GLRenderer(640, 360, AudioTexture(np.zeros((2, 44100), np.float32)), fps=30)
+        for k in range(5):
+            t = time.time()
+            r.draw_shader(BUILTIN["builtin:plasma"], k / 30, k, 0)
+            r.composite(0.0)
+            PACE.append(time.time() - t)
+        r.release()
+    if sorted(PACE)[2] > .15:
+        pytest.skip(f"drawing is very slow here ({sorted(PACE)[2]:.1f} s a picture)")
+
+
 def iso_files(image: Path) -> dict[str, tuple[int, int]]:
     """What a player that only knows ISO 9660 finds: {path: (sector, size)}"""
     out = {}
@@ -297,7 +318,7 @@ def test_every_menu_can_be_drawn(app):
 
 
 def test_the_backgrounds_move_and_come_round(app, data):
-    need_gl()
+    need_quick_gl()
     from lazy_mixtape_maker.video import GLRenderer
     w, h = 160, 90
     r = GLRenderer(w, h)
@@ -389,7 +410,7 @@ def small(mix):
 
 @pytest.mark.parametrize("tv, style", [("NTSC", "departures"), ("PAL", "sunset")])
 def test_a_dvd(app, data, mix, short_menu, tmp_path, monkeypatch, tv, style):
-    need_gl()
+    need_quick_gl()
     said, taken = [], []
 
     class Watched(author._Brake):
@@ -437,7 +458,7 @@ def test_a_dvd(app, data, mix, short_menu, tmp_path, monkeypatch, tv, style):
 
 @pytest.mark.parametrize("picture, style", [("720p60", "zine"), ("1080p24", "own")])
 def test_a_bluray(app, data, mix, short_menu, tmp_path, picture, style):
-    need_gl()
+    need_quick_gl()
     from PIL import Image
     Image.fromarray(np.random.default_rng(1).integers(0, 255, (300, 400, 3), np.uint8)).save(tmp_path / "me.png")
     out = tmp_path / "b.iso"
@@ -466,7 +487,7 @@ def test_a_bluray(app, data, mix, short_menu, tmp_path, picture, style):
 
 
 def test_a_long_dvd_has_several_files_and_two_layers(app, data, mix, short_menu, tmp_path, monkeypatch):
-    need_gl()
+    need_quick_gl()
     monkeypatch.setattr(dvd, "FILE_SECTORS", 1500)                              # (in miniature)
     monkeypatch.setitem(author.SIZES["dvd"], "8.5", ("8.5 GB (dual layer)", 13_000 * SECTOR))
     whole = author.make_disc(settings("dvd", size="8.5"), out_path=tmp_path / "a.iso", **small(mix))
@@ -487,7 +508,7 @@ def test_a_long_dvd_has_several_files_and_two_layers(app, data, mix, short_menu,
 
 
 def test_a_disc_can_be_stopped(app, data, mix, short_menu, tmp_path):
-    need_gl()
+    need_quick_gl()
     seen = []
     with pytest.raises(video.Cancelled):
         author.make_disc(settings("dvd"), out_path=tmp_path / "x.iso", progress=lambda m, f: seen.append(m), cancel=lambda: any("Rendering the video" in m for m in seen), **small(mix))
@@ -502,7 +523,7 @@ def test_a_mix_that_does_not_fit(app, data, mix, tmp_path, monkeypatch):
 
 # ------------------------------------------------------------------ videos in parts
 def test_a_big_video_is_saved_in_parts(app, data, mix, tmp_path, monkeypatch):
-    need_gl()
+    need_quick_gl()
     from lazy_mixtape_maker.visuals import ShaderLibrary
     vs = video.VideoSettings(width=480, height=270, fps=30, preset="ultrafast", mode="single", single_shader="builtin:plasma")
     shaders = ShaderLibrary()
@@ -603,7 +624,9 @@ def test_a_film_that_runs_ahead_gets_softer_instead_of_too_big(app, data, mix, s
             noise.update({i: rng.integers(0, 255, r.w * r.h * 3, np.uint8).tobytes() for i in range(5)})
         return noise[k % 5]
     monkeypatch.setattr(author.FrameComposer, "draw", draw)
-    res = author.make_disc(settings("bluray", size="25", picture="720p60"), out_path=tmp_path / "x.iso", **small(mix))
+    res = author.make_disc(settings("bluray", size="25", picture="720p60", menu={"style": "covers"}), out_path=tmp_path / "x.iso", **small(mix))
+    u = Udf(tmp_path / "x.iso")
+    assert {"BDMV/index.bdmv", "BDMV/STREAM/00000.m2ts", "BDMV/STREAM/00001.m2ts", "BDMV/PLAYLIST/00000.mpls"} <= set(u.files)
     assert room * .5 < res["bytes"] <= room and "softer" in res["warnings"][-1]
 
 

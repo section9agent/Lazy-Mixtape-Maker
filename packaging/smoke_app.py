@@ -55,7 +55,8 @@ def disc(app: str, work: Path, env: dict) -> bool:
     s.setdefault("extra", {})["video"] = {"width": 320, "height": 180, "fps": 30, "mode": "single", "single_shader": "builtin:plasma"}
     small.write_text(json.dumps(s), encoding="utf-8")
     t0 = time.time()
-    r = subprocess.run([app, "disc", str(small), "-o", str(iso), "--menu", "ink", "--tv", "pal"], env=env, timeout=1500, capture_output=True, text=True)
+    menu = "covers" if sys.platform == "darwin" else "ink"        # (the covers are painted, which is quick anywhere)
+    r = subprocess.run([app, "disc", str(small), "-o", str(iso), "--menu", menu, "--tv", "pal"], env=env, timeout=3000, capture_output=True, text=True)
     size = iso.stat().st_size if iso.exists() else 0
     said = (r.stdout or "") + (r.stderr or "")
     print("disc: exit code", r.returncode, f"after {time.time() - t0:.0f} s, {size / 1e6:.0f} MB", said[-1500:])
