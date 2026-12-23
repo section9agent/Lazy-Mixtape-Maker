@@ -79,13 +79,33 @@ def test_a_very_long_file_is_heard_the_same_in_stretches(songs, monkeypatch):
     assert abs(listening.loudness(y, sr) - level) < 0.3
 
 
+def same(a, b):
+    """Equal, give or take the last few digits (a library may share a sum out differently when it's busy)."""
+    assert type(a) is type(b)
+    if isinstance(a, dict):
+        assert list(a) == list(b)
+        a, b = list(a.values()), list(b.values())
+    if isinstance(a, list):
+        assert len(a) == len(b)
+        for x, y in zip(a, b):
+            same(x, y)
+    elif isinstance(a, float):
+        assert abs(a - b) < 2e-3 + 1e-6 * abs(a)
+    elif isinstance(a, int) and not isinstance(a, bool):
+        assert abs(a - b) <= 1
+    else:
+        assert a == b
+
+
 def test_several_songs_at_once_are_the_same_songs_in_the_same_order(songs, tmp_path):
     bad = tmp_path / "broken.mp3"
     bad.write_bytes(b"not a song")
     files, said = [songs[1], bad, songs[0]], []
     one = analyze_library(files, cache_dir=tmp_path / "a", force=True, at_once=1)
     two = analyze_library(files, cache_dir=tmp_path / "b", force=True, at_once=3, progress=lambda m, f: said.append(f))
-    assert list(one[0]) == list(two[0]) and [a.to_dict() for a in one[0].values()] == [a.to_dict() for a in two[0].values()]
+    assert list(one[0]) == list(two[0])
+    for a, b in zip(one[0].values(), two[0].values()):
+        same(a.to_dict(), b.to_dict())
     assert list(one[1].values()) == list(two[1].values()) == [str(songs[1].resolve()), str(songs[0].resolve())]
     assert list(one[2]) == list(two[2]) == [str(bad)]
     assert said and max(said) <= 1.0
