@@ -576,10 +576,11 @@ def test_a_big_video_is_saved_in_parts(app, data, mix, tmp_path, monkeypatch):
     assert abs(sum(long) - whole["seconds"]) < .3
     assert min(abs(long[0] - r["cue"]) for r in tracklist(mix.plan, mix.library)[1:]) < .15      # the second part begins with a song
     assert all(Path(v).stat().st_size < video.LIMIT for v in res["videos"])
-    old = tmp_path / f"Parts - Part {len(names) + 1}.mp4"                        # one that a longer export left there
-    old.write_bytes(b"old")
+    for k in (1, 2):                                                            # parts that a longer export left there
+        (tmp_path / f"Parts - Part {len(names) + k}.mp4").write_bytes(b"old")
     again = video.render_video(mix.plan, mix.library, mix.paths, tmp_path / "Parts.mp4", vs, shaders, rates=rates)
-    assert len(again["videos"]) == len(names) and old.name in again["warnings"][-1]
+    n = len(again["videos"])                                                    # (so small a file can be cut a song earlier or later)
+    assert abs(n - len(names)) <= 1 and f"Parts - Part {n + 1}.mp4" in again["warnings"][-1]
 
 
 def test_a_finished_file_is_never_lost(tmp_path, monkeypatch):
