@@ -1,30 +1,61 @@
 """High-level API used by the CLI now and the GUI later."""
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import audio_io, cue as cuemod
 from .analysis import analyze_file
 from .plan import MixSettings, plan_mix
-from .render import ScratchMix, render_mix
+from .render import save_mix
 from .session import Session
 
+LONG_FILE = 20 * 60                       # seconds: anything longer is analysed on its own (it needs the memory)
 
-def analyze_library(files, progress=None, cache_dir=None, force=False):
-    """Analyse songs. Returns (library, paths, errors)."""
-    lib, paths, errors = {}, {}, {}
-    files = list(files)
-    for i, f in enumerate(files):
-        def tick(stage, frac, i=i, f=f):
-            if progress:
-                progress(f"analysing {f.name}: {stage}", (i + frac) / len(files))
+
+def _is_long(f: Path) -> bool:
+    try:
+        import mutagen
+        return mutagen.File(str(f)).info.length > LONG_FILE
+    except Exception:  # noqa: BLE001 - not a file mutagen knows: go by its size
         try:
-            an = analyze_file(f, cache_dir=cache_dir, force=force, progress=tick)
-            lib[an.id] = an
-            paths[an.id] = str(Path(f).resolve())
+            return f.stat().st_size > 200_000_000
+        except OSError:
+            return False
+
+
+def analyze_library(files, progress=None, cache_dir=None, force=False, at_once: int | None = None):
+    """Analyse songs, up to three at a time when the computer has processor cores to spare.
+    Returns (library, paths, errors), in the order of the files."""
+    files = [Path(f) for f in files]
+    share, got, errors = [0.0] * len(files), {}, {}
+
+    def one(i):
+        f = files[i]
+
+        def tick(stage, frac):
+            share[i] = frac
+            if progress:
+                progress(f"analysing {f.name}: {stage}", sum(share) / len(files))
+        try:
+            got[i] = analyze_file(f, cache_dir=cache_dir, force=force, progress=tick)
         except Exception as e:  # keep going; report at the end
-            errors[str(f)] = str(e)
-    return lib, paths, errors
+            errors[i] = str(e)
+        share[i] = 1.0
+
+    at_once = at_once or max(1, min(3, (os.cpu_count() or 2) // 2))
+    if len(files) > 1 and at_once > 1:
+        alone = [i for i, f in enumerate(files) if _is_long(f)]
+        with ThreadPoolExecutor(at_once, thread_name_prefix="analyse") as pool:
+            list(pool.map(one, sorted(set(range(len(files))) - set(alone))))
+    else:
+        alone = list(range(len(files)))
+    for i in alone:
+        one(i)
+    lib = {got[i].id: got[i] for i in sorted(got)}
+    paths = {got[i].id: str(files[i].resolve()) for i in sorted(got)}
+    return lib, paths, {str(files[i]): errors[i] for i in sorted(errors)}
 
 
 def new_session(files, settings: MixSettings | None = None, progress=None, name="Untitled mixtape") -> tuple[Session, dict]:
@@ -36,19 +67,18 @@ def new_session(files, settings: MixSettings | None = None, progress=None, name=
 
 
 def export_session(session: Session, out_path, progress=None, write_cue: bool = True, audio=None) -> dict:
+    """Save the mix as audio, with its cue sheet. It's rendered straight into the file, however long it is, unless
+    it has been rendered already (`audio`: an array, or an audio_io.Sound)."""
     out_path = Path(out_path)
     notes: list = []
-    if audio is None:
-        with ScratchMix(out_path.parent) as scratch:           # (a long mix is built on the disk, not in memory)
-            audio = render_mix(session.plan, session.library, session.paths, progress=progress, notes=notes,
-                               scratch=scratch)
-            res = export_session(session, out_path, progress, write_cue, audio=audio)
-            res["notes"] = notes
-            del audio
-            return res
     meta = {"title": session.name, "artist": "Lazy Mixtape Maker"}
-    audio_io.write_audio(out_path, audio, metadata=meta)
-    result = {"audio": str(out_path), "seconds": audio.shape[1] / audio_io.SR, "notes": notes}
+    if audio is None:
+        out_path, seconds = save_mix(session.plan, session.library, session.paths, out_path, progress=progress,
+                                     notes=notes, metadata=meta)
+    else:
+        audio_io.write_audio(out_path, audio, metadata=meta)
+        seconds = audio.shape[1] / audio_io.SR
+    result = {"audio": str(out_path), "seconds": seconds, "notes": notes}
     if write_cue:
         cue_path = out_path.with_suffix(".cue")
         txt_path = out_path.with_suffix(".tracklist.txt")
@@ -62,21 +92,30 @@ def export_session(session: Session, out_path, progress=None, write_cue: bool = 
 def export_both(session: Session, audio_path, video_path, video_settings=None, shaders=None, progress=None,
                 cancel=None, write_cue: bool = True) -> dict:
     """Render the mix once, save it as audio (plus cue sheet) and use the same render for the video."""
-    from .video import render_video
+    from .video import Cancelled, render_video, work_folder
 
     say = progress or (lambda msg, frac: None)
-    with ScratchMix(Path(audio_path).parent) as scratch:
-        audio = render_mix(session.plan, session.library, session.paths, progress=lambda m, f: say(m, 0.35 * f),
-                           scratch=scratch)
-        if cancel and cancel():
-            from .video import Cancelled
-            raise Cancelled("Cancelled")
-        res = export_session(session, audio_path, write_cue=write_cue, audio=audio)
-        say("saved the audio", 0.38)
-        vid = render_video(session.plan, session.library, session.paths, video_path, video_settings, shaders,
-                           audio=audio, progress=lambda m, f: say(m, 0.38 + 0.62 * f), cancel=cancel,
-                           extra=session.extra)
-        del audio
+    lossless = Path(audio_path).suffix.lower() in (".wav", ".flac")
+    with work_folder(video_path) as tmp:
+        if lossless:                                       # (the file just saved is the video's soundtrack too)
+            res = export_session(session, audio_path, lambda m, f: say(m, 0.36 * f), write_cue)
+            sound = audio_io.Sound(res["audio"])
+        else:                                              # an mp3: the video gets the mix itself, not a copy of a copy
+            notes: list = []
+            path, _ = save_mix(session.plan, session.library, session.paths, tmp / "mix.wav",
+                               progress=lambda m, f: say(m, 0.34 * f), notes=notes)
+            sound = audio_io.Sound(path)
+            res = export_session(session, audio_path, write_cue=write_cue, audio=sound)
+            res["notes"] = notes
+        try:
+            if cancel and cancel():
+                raise Cancelled("Cancelled")
+            say("saved the audio", 0.38)
+            vid = render_video(session.plan, session.library, session.paths, video_path, video_settings, shaders,
+                               audio=sound, progress=lambda m, f: say(m, 0.38 + 0.62 * f), cancel=cancel,
+                               extra=session.extra)
+        finally:
+            sound.close()
     res.update(video=vid["video"], warnings=vid.get("warnings", []))
     return res
 

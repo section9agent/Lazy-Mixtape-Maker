@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 
 import json
+import zlib
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
@@ -41,9 +42,10 @@ class AppState(QObject):
         self.audio_rev = 0                        # changes whenever the mix would sound different
         self._revs: dict[str, int] = {}           # audio_key -> its rev (undo brings back the old rev, and its previews)
         self._mix_files: dict[int, str] = {}      # rev -> whole-mix preview made with that sound
-        self._undo: list[str] = []
-        self._redo: list[str] = []
+        self._undo: list[bytes] = []
+        self._redo: list[bytes] = []
         self._gesture = False
+        self._sounds_different = False            # (a drag changed the sound: looked into when it's let go)
         self.gen = 0                              # goes up on every change: for caches of things worked out from it
         self._song_keys: dict = {}                # song id -> (what its analysis was, its fingerprint)
         self.changed.connect(self._bump)
@@ -86,7 +88,9 @@ class AppState(QObject):
 
         from .. import stems
         songs = {}
-        for sid in sorted({t.song_id for t in self.plan.tracks}):
+        ids = sorted({t.song_id for t in self.plan.tracks})
+        split = stems.listed(ids)
+        for sid in ids:
             an = self.lib.get(sid)
             # (a song's analysis is long - every beat - so its fingerprint is kept while the analysis stays put)
             token = None if an is None else (id(an), an.beat_period, an.grid_origin, an.bpm, an.audio_start,
@@ -99,8 +103,7 @@ class AppState(QObject):
                         a.pop(k, None)
                 got = (token, hashlib.sha1(json.dumps(a, sort_keys=True, default=str).encode()).hexdigest())
                 self._song_keys[sid] = got
-            st = stems.cached(sid)
-            songs[sid] = [got[1], str(self.paths.get(sid, "")), sorted(st) if st else None]
+            songs[sid] = [got[1], str(self.paths.get(sid, "")), split[sid]]
         blob = json.dumps({"plan": self.plan.to_dict(), "songs": songs}, sort_keys=True, default=str)
         return hashlib.sha1(blob.encode()).hexdigest()
 
@@ -142,16 +145,18 @@ class AppState(QObject):
         return self.plan.tracks[self.sel] if 0 <= self.sel < len(self.plan.tracks) else None
 
     # --------------------------------------------------------------- undo / redo
-    def _snap(self) -> str:
-        return json.dumps({"plan": self.plan.to_dict(), "video": self.video.to_dict(),
-                           "info": {"songs": {i: [a.artist, a.title] for i, a in self.lib.items()},
-                                    "covers": songinfo.snapshot(self.session.extra)},
-                           "deep": sorted(self.session.extra.get("deep_orig", {})),
-                           "grids": {i: [a.bpm, a.beat_period, a.grid_origin, a.beatmap]
-                                     for i, a in self.lib.items() if a.beatmap or i in self._mapped}})
+    def _snap(self) -> bytes:
+        """Everything undo can bring back. (Packed: a big mix is ~200 KB each time, and sixty are kept.)"""
+        now = {"plan": self.plan.to_dict(), "video": self.video.to_dict(),
+               "info": {"songs": {i: [a.artist, a.title] for i, a in self.lib.items()},
+                        "covers": songinfo.snapshot(self.session.extra)},
+               "deep": sorted(self.session.extra.get("deep_orig", {})),
+               "grids": {i: [a.bpm, a.beat_period, a.grid_origin, a.beatmap]
+                         for i, a in self.lib.items() if a.beatmap or i in self._mapped}}
+        return zlib.compress(json.dumps(now).encode(), 1)
 
-    def _restore(self, snap: str):
-        d = json.loads(snap)
+    def _restore(self, snap: bytes):
+        d = json.loads(zlib.decompress(snap))
         self.session.plan = MixPlan.from_dict(d["plan"])
         self.video = VideoSettings.from_dict(d["video"])
         info = d.get("info")
@@ -179,7 +184,7 @@ class AppState(QObject):
                 except Exception:  # noqa: BLE001 - its result went missing: keep the app's analysis
                     pass
 
-    def _push(self, snap: str):
+    def _push(self, snap: bytes):
         self._undo.append(snap)
         del self._undo[:-60]
         self._redo.clear()
@@ -193,6 +198,9 @@ class AppState(QObject):
         self._gesture = False
         if self._undo and self._undo[-1] == self._snap():   # a click, not a drag
             self._undo.pop()
+        if self._sounds_different:
+            self._sounds_different = False
+            self.preview_path = None
 
     def edit(self, fn, *, audio: bool = True):
         """Run fn(plan, library) as one undoable edit."""
@@ -256,7 +264,9 @@ class AppState(QObject):
 
     def _mark(self, audio: bool = True):
         self.dirty = True
-        if audio:
+        if audio and self._gesture:
+            self._sounds_different = True          # (once, at the end of the drag)
+        elif audio:
             self.preview_path = None
         self.changed.emit()
         self.title_changed.emit()

@@ -1,6 +1,6 @@
 """Live playback: the mix is rendered a few seconds at a time, just ahead of where it's playing, so Play starts
 in about a second instead of after the whole preview is made. Every effect, transition and stem change is in it,
-as in the exported mix (each piece is rendered exactly like that stretch of the export: render_mix's window).
+as in the exported mix (it's made by the same thing, render.MixRun, which carries on from piece to piece).
 
 Pieces are kept (ChunkCache), each under a fingerprint of everything that's heard in it: replaying a part you've
 heard is instant, and after an edit only the pieces the edit touches are rendered again."""
@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import asdict
 
@@ -18,15 +19,14 @@ import numpy as np
 from . import effects as fxmod
 from .audio_io import SR
 from .plan import timeline
-from .render import effective_types, render_mix
+from .render import MixRun, effective_types, master_limit
 
 CHUNK = 10.0            # seconds in a piece
 AHEAD = 45.0            # how far ahead of the playback it keeps rendering
 PAD = 0.1               # a little either side of each piece, so the limiter sees across the joins
-XF = 2048               # samples: each piece runs on this much, and the next fades in over it. A song that's
-                        # sped up or slowed down is stretched in small overlapping windows; two pieces rendered
-                        # separately choose their windows a little differently, so they're joined like two
-                        # windows are (a 46 ms crossfade) rather than butted together.
+XF = 2048               # samples: each piece runs on this much, and the next fades in over it (46 ms): pieces
+                        # that weren't made one after the other can differ a tiny bit where they meet
+REST = 20.0             # seconds with nothing to render before the songs' files are closed
 
 
 _FADE = np.sin(np.linspace(0.0, np.pi / 2, XF, dtype=np.float32)) ** 2    # (sin² + cos² = 1)
@@ -35,7 +35,7 @@ _FADE = np.sin(np.linspace(0.0, np.pi / 2, XF, dtype=np.float32)) ** 2    # (sin
 class ChunkCache:
     """Rendered pieces (int16, (n, 2)) by fingerprint, the oldest dropped past `limit` bytes."""
 
-    def __init__(self, limit: int = 160 << 20):
+    def __init__(self, limit: int = 64 << 20):          # (6 minutes; a piece is made again in a tenth of a second)
         self.limit = limit
         self._d: OrderedDict[str, np.ndarray] = OrderedDict()
         self._bytes = 0
@@ -83,13 +83,8 @@ class Snapshot:
         self.tail = int(fxmod.TAIL_SECONDS * SR)
         self.total = (self.slots[-1].end + self.tail) / SR if self.slots else 0.0
         self.kinds = effective_types(self.plan)
-        ids = {t.song_id for t in self.plan.tracks}
-        self._song = {}
-        for sid in ids:
-            an = self.lib.get(sid)
-            st = stemmod.cached(sid)
-            self._song[sid] = [_fingerprint(an.to_dict()) if an is not None else None, self.paths.get(sid, ""),
-                               sorted(st) if st else None]
+        self._stems = stemmod.listed({t.song_id for t in self.plan.tracks})
+        self._song: dict = {}
         self._settings = {k: v for k, v in asdict(self.plan).items() if k not in ("tracks", "transitions")}
         self._keys: dict[int, str] = {}
 
@@ -113,6 +108,15 @@ class Snapshot:
                 out[:, lo - a:hi - a] = piece[lo - k * csz:hi - k * csz].T / 32767.0
         return out
 
+    def _about(self, sid: str) -> list:
+        """What a song's own part in the sound depends on."""
+        got = self._song.get(sid)
+        if got is None:
+            an = self.lib.get(sid)
+            got = self._song[sid] = [_fingerprint(an.to_dict()) if an is not None else None, self.paths.get(sid, ""),
+                                     self._stems[sid]]
+        return got
+
     def _key(self, k: int) -> str:
         a, b = int((k * CHUNK - PAD) * SR), int(((k + 1) * CHUNK + PAD) * SR)
         parts = []
@@ -122,22 +126,55 @@ class Snapshot:
             tr = [None if x is None else [asdict(x), self.kinds.get(id(x))] for x in (sl.trans_in, sl.trans_out)]
             c = sl.curve
             parts.append([i, asdict(t), sl.start, sl.length, sl.overlap_in, sl.overlap_out, tr,
-                          None if c is None else [c.s.tolist(), c.r.tolist()], self._song[t.song_id]])
+                          None if c is None else [c.s.tolist(), c.r.tolist()], self._about(t.song_id)])
         return _fingerprint([k, CHUNK, PAD, self._settings, parts])
 
     def render(self, k: int, notes: list | None = None) -> np.ndarray:
         """Piece k, as int16 (n + XF, 2): its CHUNK seconds, then XF samples more for the join to the next."""
-        s0, s1 = int(round(k * CHUNK * SR)), int(round(min((k + 1) * CHUNK, self.total) * SR))
+        run = Pieces(self)
+        try:
+            return run.piece(k, notes)
+        finally:
+            run.close()
+
+
+class Pieces:
+    """Renders pieces of a Snapshot. One that follows on from the last carries straight on where that ended, with the
+    songs' files still open; any other starts afresh."""
+
+    def __init__(self, snap: Snapshot):
+        self.snap = snap
+        self._run: MixRun | None = None
+        self._k = -1                                  # the piece it's ready to make
+        self._end = np.zeros((2, 0), np.float32)      # the end of what it has made, where the next piece begins
+
+    def piece(self, k: int, notes: list | None = None) -> np.ndarray:
+        s, pad = self.snap, int(PAD * SR)
+        s0, s1 = int(round(k * CHUNK * SR)), int(round(min((k + 1) * CHUNK, s.total) * SR))
         if s1 <= s0:
             return np.zeros((XF, 2), np.int16)
-        p0 = max(0, s0 - int(PAD * SR))
-        p1 = min(int(self.total * SR), s1 + int(PAD * SR))
-        y = render_mix(self.plan, self.lib, self.paths, notes=notes, window=((p0 + 0.5) / SR, (p1 + 0.5) / SR))
-        want = s1 - s0 + XF
-        y = y[:, s0 - p0: s0 - p0 + want]
-        if y.shape[1] < want:
-            y = np.pad(y, ((0, 0), (0, want - y.shape[1])))
-        return (np.clip(y.T, -1.0, 1.0) * 32767.0).astype(np.int16)
+        if self._run is None or self._k != k:
+            self.close()
+            self._run = MixRun(s.plan, s.lib, s.paths, SR, max(0, s0 - pad), slots=s.slots, kinds=s.kinds)
+        run = self._run
+        run.notes = notes
+        p0 = run.at - self._end.shape[1]              # (what's in _end is from here on)
+        try:
+            y = np.concatenate([self._end, run.take(s1 + XF + pad)], axis=1)
+        except BaseException:
+            self.close()
+            raise
+        self._k, self._end = k + 1, y[:, max(0, s1 - pad - p0):].copy()
+        y = master_limit(y)[:, s0 - p0:s0 - p0 + s1 - s0 + XF]
+        out = np.zeros((s1 - s0 + XF, 2), np.int16)
+        out[:y.shape[1]] = np.clip(y.T, -1.0, 1.0) * 32767.0
+        return out
+
+    def close(self):
+        if self._run is not None:
+            self._run.close()
+            self._run = None
+        self._end = np.zeros((2, 0), np.float32)
 
 
 class LiveSource:
@@ -175,19 +212,30 @@ class LiveSource:
         return None
 
     def _run(self):
+        pieces = Pieces(self.snap)
+        try:
+            self._work(pieces)
+        finally:
+            pieces.close()
+
+    def _work(self, pieces: Pieces):
+        idle = time.monotonic()
         while not self._closed:
             with self._lock:
                 k = self._next_needed()
             if k is None:
                 self._wake.wait(0.25)
                 self._wake.clear()
+                if time.monotonic() - idle > REST:       # (paused, or played to the end)
+                    pieces.close()
                 continue
+            idle = time.monotonic()
             key = self.snap.key(k)
             a = self.cache.get(key)
             if a is None:
                 notes: list = []
                 try:
-                    a = self.snap.render(k, notes)
+                    a = pieces.piece(k, notes)
                 except Exception as e:  # noqa: BLE001
                     self.error = str(e) or type(e).__name__
                     self._closed = True

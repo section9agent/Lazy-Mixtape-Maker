@@ -65,7 +65,7 @@ Menus: **File**, **Edit**, **Mix**, **Tools** (Visualization Studio), **Settings
 - Subfolders are included when you add a folder.
 - **Playlists:** **Add playlist** (toolbar and File menu) or dropping a `.m3u`, `.m3u8`, `.pls` or `.xspf` file adds its songs **in the playlist's order, and the mix keeps that order**: the AI never reorders a playlist (it still beat-matches, blends and picks effects). Relative paths work, and songs the playlist lists that can't be found are reported and skipped. Songs you add afterwards go to the end. On the command line, a playlist given to `mix` is kept in order too.
 - **Every song is levelled to the same loudness.** Its loudness is measured when it's added (integrated LUFS, as streaming services measure it), and from then on the app plays it at -16 LUFS (up to 15 dB louder or 20 dB quieter) in mixes and in the Mashup Studio. A quiet old recording and a loud modern master then sit at the same volume. Your files are never changed. The master limiter catches any peaks.
-- Each song is analysed for tempo (BPM), key, and its parts (intro, verse, chorus, bridge, outro). The result is saved in a small file next to the song (`Song.mp3.lmmanalysis`) and in the app's cache, so the same song is never analysed twice, even on another computer if you copy the file along. If the song changes, it is analysed again. A read-only music folder is fine.
+- Each song is analysed for tempo (BPM), key, and its parts (intro, verse, chorus, bridge, outro). The result is saved in a small file next to the song (`Song.mp3.lmmanalysis`) and in the app's cache, so the same song is never analysed twice, even on another computer if you copy the file along. If the song changes, it is analysed again. A read-only music folder is fine. On a computer with processor cores to spare, two or three songs are analysed at the same time.
 - The first batch of songs is mixed automatically. Songs added later are placed at the end of the mix; drag them where you want them.
 - Songs that can't be read are listed in a message and skipped.
 
@@ -102,8 +102,8 @@ Use **Generate mix** (Ctrl+G) to build, or rebuild, the mix. Rebuilding replaces
 
 ## 5. Playing the mix
 
-- **Play / Pause** (Space) plays the mix straight away. It's rendered **as it plays**, a few seconds at a time just ahead of what you hear (about a second before the first sound), with every effect, blend and stem change in it, exactly as it will be exported. You never wait for a whole preview to be made first. While it catches up, the time shows *(rendering…)*.
-- Parts you've already heard are kept in memory, so they play again instantly. After an edit, only the pieces the edit touched are rendered again; the rest of the mix is still there.
+- **Play / Pause** (Space) plays the mix straight away. It's rendered **as it plays**, a few seconds at a time just ahead of what you hear, with every effect, blend and stem change in it, exactly as it will be exported. You never wait for a whole preview to be made first. While it catches up, the time shows *(rendering…)*.
+- The last few minutes you've heard are kept in memory, so they play again instantly. After an edit, only the pieces the edit touched are rendered again; the rest of the mix is still there.
 - Changes are heard the next time you press Play (or click the timeline); a piece that's already playing isn't changed under you.
 - **Preview** (beside the time, above the timeline) chooses what Play plays:
 
@@ -152,7 +152,7 @@ Point at a badge or an effect to see its details. Hovered and selected markers l
 
 Zoom with **−**, **+**, **Fit**, or Ctrl + mouse wheel. Zooming keeps the playhead where it is on screen (or brings it to the middle if it was out of view), so you zoom in on the spot you're working on.
 
-Big mixes (a couple of hundred songs) stay smooth: the timeline only draws the part you can see, and the playhead moving while you listen no longer redraws the whole timeline.
+Big mixes (a couple of hundred songs, several hours) stay smooth: the timeline only draws the part you can see, tabs that aren't open wait until you open them, and playing or exporting takes the same small amount of memory however long the mix is.
 
 | Drag… | To… |
 |---|---|
@@ -282,7 +282,11 @@ The AI picks effects too (you can turn that off in Generate mix). Its choices ar
 | **MP3** | 320 kbps |
 | **FLAC** | 24-bit, best (maximum) compression |
 
-Long mixes are fine: a mix of several hours is built on the disk, in the folder you save it to (as a temporary file, deleted afterwards), instead of in memory, and saved a piece at a time. While it's being made that needs free space on that drive of about 1.5 GB per hour of mix. A WAV longer than about 6¾ hours is too big for the ordinary WAV format (4 GB), so it's saved as **RF64**, the WAV format for big files, which current audio software reads. MP3 and FLAC have no such limit.
+Long mixes are fine: the mix is saved straight into its file as it's made, a few seconds at a time, so a mix of several hours needs no more memory than a short one, and no disk space besides the file itself.
+
+While it's being made, the file is called `name.part.flac` (or `.wav`, `.mp3`); it gets its real name when it's finished. So if you cancel, or something goes wrong, the export you made earlier under that name is still there. If that one happens to be open in a player when the new one is finished, the new one is saved beside it as `name (2)`.
+
+A WAV longer than about 6¾ hours is too big for the ordinary WAV format (4 GB), so it's saved as **RF64**, the WAV format for big files, which current audio software reads. MP3 and FLAC have no such limit.
 
 Along with the audio, a **.cue** file and a plain-text **track list** are saved next to it, with a track break where each song comes in. Use **Cue sheet** (bottom tab) to see the list, **Copy track list** to paste it somewhere, or **Save cue sheet…** to save it on its own.
 
@@ -350,7 +354,7 @@ There are three kinds of visuals: *Shadertoy* shaders (small programs that draw 
 
 Open the **Shader library** tab (bottom of the main window, or inside the Visualization Studio).
 
-- **List**: every visual with a thumbnail. **Show** above it picks **All visuals**, only **Shadertoy**, only **MilkDrop** or only **Jaguar CD VLM**.
+- **List**: every visual with a thumbnail (drawn the first time it's seen, then kept). **Show** above it picks **All visuals**, only **Shadertoy**, only **MilkDrop** or only **Jaguar CD VLM**.
 - **Add MilkDrop…** opens the MilkDrop browser (also in the **Visuals** tab).
 - **Live preview**: the selected visual animates on the right. Use **Pause** and **Restart**.
 - **Name**: rename your own visuals (built-ins can't be renamed).
@@ -499,7 +503,7 @@ Instead of a visual, a song's section can show a video of your own. Select a mar
 ### Projects
 **Save project** (Ctrl+S) writes a `.lmv` file that keeps your markers, visuals and settings (imported visuals travel inside). **Open project** (Ctrl+Shift+O) brings it back; if the audio moved, point the app at its folder. **Save cue sheet…** exports your markers as a `.cue` file. Undo/redo work for all edits.
 
-Very long files (over about 40 minutes) work too; the music-reactive part of the visuals uses a lower-detail view of the audio to save memory.
+Files of any length work: the sound is read from the disk as the video needs it, not loaded whole.
 
 ---
 
@@ -603,6 +607,8 @@ Useful options: `--overlap-bars` (longest blend), `--tempo-mode`, `--no-effects`
 **A video doesn't react to the music.** Open the shader in **View/Edit Code** and check that one iChannel is set to **Music (audio)**; shaders pasted as plain code use the music on iChannel0.
 
 **No sound from Play.** The preview needs an audio output device. Exporting still works without one.
+
+**Is something slowing the app down?** The heaviest thing it does is drawing visuals. Live previews stop when you can't see them (another tab, a minimised window), a heavy visual's preview runs at fewer frames per second so that everything else stays smooth, and a video export lets other programs go first. If previews misbehave with your graphics driver, start the app with the environment variable `LMM_GL_PLAIN=1`: it then uses the graphics card in the plainest way.
 
 **Where is my data kept?** Imported visuals are saved in a folder called `shaders` inside the app's data folder (a shader that needs textures or clips gets its own sub-folder there, with its files) (an older `visuals` folder is renamed automatically). Preferences are stored in the app's data folder for your account on your computer. Sessions (`.lmm`) are saved in a project folder wherever you choose, with their stems. Visualization Studio projects (`.lmv`) are saved wherever you choose. An unsaved mix's stems sit in a working folder under `projects` in the app's data folder until it's saved.
 

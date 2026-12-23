@@ -8,7 +8,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy import signal
+
+from . import dsp
 
 TAIL_SECONDS = 6.0  # room reserved after each track for echo / reverb tails
 
@@ -56,15 +57,20 @@ def default_params(kind: str) -> dict:
 
 def _lowpass(x: np.ndarray, hz: float, sr: int) -> np.ndarray:
     hz = min(hz, sr * 0.45)
-    sos = signal.butter(2, hz, "low", fs=sr, output="sos")
-    return signal.sosfilt(sos, x, axis=-1)
+    sos = dsp.butter(2, hz, "low", fs=sr, output="sos")
+    return dsp.sosfilt(sos, x, axis=-1)
 
 
 # ---------------------------------------------------------------- send effects
-def fx_echo(x, sr, bpm, p):
-    D = max(1, int(round(p["beats"] * 60.0 / bpm * sr)))
+def _repeats(sr, bpm, p):
+    """(samples between the repeats of an echo, how much quieter each is, how many there are)"""
     fb = float(np.clip(p["feedback"], 0.05, 0.92))
-    K = int(min(16, max(2, math.ceil(math.log(0.03) / math.log(fb)))))
+    return max(1, int(round(p["beats"] * 60.0 / bpm * sr))), fb, \
+        int(min(16, max(2, math.ceil(math.log(0.03) / math.log(fb)))))
+
+
+def fx_echo(x, sr, bpm, p):
+    D, fb, K = _repeats(sr, bpm, p)
     xl = _lowpass(x, p["damp_hz"], sr)
     n = x.shape[1]
     wet = np.zeros((2, n + K * D), dtype=np.float32)
@@ -74,9 +80,7 @@ def fx_echo(x, sr, bpm, p):
 
 
 def fx_delay(x, sr, bpm, p):
-    D = max(1, int(round(p["beats"] * 60.0 / bpm * sr)))
-    fb = float(np.clip(p["feedback"], 0.05, 0.92))
-    K = int(min(16, max(2, math.ceil(math.log(0.03) / math.log(fb)))))
+    D, fb, K = _repeats(sr, bpm, p)
     m = _lowpass(x.mean(axis=0, keepdims=True), p["damp_hz"], sr)[0]
     n = x.shape[1]
     wet = np.zeros((2, n + K * D), dtype=np.float32)
@@ -91,6 +95,8 @@ _IR_CACHE: dict = {}
 def _impulse(decay: float, damp_hz: float, sr: int) -> np.ndarray:
     key = (round(decay, 2), round(damp_hz), sr)
     if key not in _IR_CACHE:
+        while len(_IR_CACHE) > 7:                    # (about a megabyte each)
+            _IR_CACHE.pop(next(iter(_IR_CACHE)))
         rng = np.random.default_rng(1234)
         m = int(decay * 1.3 * sr)
         t = np.arange(m) / sr
@@ -106,7 +112,7 @@ def _impulse(decay: float, damp_hz: float, sr: int) -> np.ndarray:
 
 def fx_reverb(x, sr, bpm, p):
     ir = _impulse(min(float(p["decay"]), 4.5), p["damp_hz"], sr)
-    wet = signal.fftconvolve(x, ir, mode="full", axes=1).astype(np.float32)
+    wet = dsp.fftconvolve(x, ir, mode="full", axes=1).astype(np.float32)
     return wet * p["level"]
 
 
@@ -123,22 +129,23 @@ def _biquad(kind: str, fc: float, q: float, sr: int) -> np.ndarray:
     return np.array([b[0] / a0, b[1] / a0, b[2] / a0, 1.0, -2 * c / a0, (1 - alpha) / a0])
 
 
-def fx_filter(x, sr, bpm, p):
+def fx_filter(x, sr, bpm, p, total=None):
+    """total: how long the whole sweep is, when x is only the first part of it."""
     n = x.shape[1]
     kind = "highpass" if p.get("mode") == "highpass" else "lowpass"
     f0, f1 = float(p["start_hz"]), float(p["end_hz"])
     q = float(p["q"])
     block = 512
-    nblocks = max(1, math.ceil(n / block))
+    nblocks = max(1, math.ceil((total or n) / block))
     out = np.empty_like(x)
     zi = np.zeros((2, x.shape[0], 2))
-    for bi in range(nblocks):
+    for bi in range(max(1, math.ceil(n / block))):
         a, b = bi * block, min(n, (bi + 1) * block)
         frac = bi / max(1, nblocks - 1)
         fc = float(np.clip(f0 * (f1 / f0) ** frac, 20.0, sr * 0.45))
         row = _biquad(kind, fc, q, sr)
         sos = np.vstack([row, row])
-        out[:, a:b], zi = signal.sosfilt(sos, x[:, a:b], axis=-1, zi=zi)
+        out[:, a:b], zi = dsp.sosfilt(sos, x[:, a:b], axis=-1, zi=zi)
     return out
 
 
@@ -165,10 +172,11 @@ def fx_backspin(buf, a, n_region, sr, speed=2.2):
     v0 = min(speed, 2.0 * a / n_region)
     k = np.arange(n_region, dtype=np.float64)
     pos = a - v0 * (k - k * k / (2.0 * n_region))
-    idx = np.arange(buf.shape[1], dtype=np.float64)
+    lo = max(0, int(pos[-1]) - 1)                             # (only the bit it goes back over is looked at)
+    idx = np.arange(lo, min(a + 2, buf.shape[1]), dtype=np.float64)
     out = np.empty((buf.shape[0], n_region), dtype=np.float32)
     for c in range(buf.shape[0]):
-        out[c] = np.interp(pos, idx, buf[c])
+        out[c] = np.interp(pos, idx, buf[c, lo:lo + len(idx)])
     env = (1.0 - (k / n_region) ** 2) ** 0.8
     fade_in = np.minimum(1.0, k / (0.01 * sr))
     out *= (env * fade_in).astype(np.float32)
@@ -238,10 +246,10 @@ def fx_tape_stop(buf, a, n_region, sr, curve=1.6):
     c = max(0.5, float(curve))
     speed = (1.0 - k) ** c                                    # 1 -> 0
     pos = a + np.cumsum(speed)
-    idx = np.arange(buf.shape[1], dtype=np.float64)
+    idx = np.arange(a, min(int(pos[-1]) + 3, buf.shape[1]), dtype=np.float64)
     out = np.empty((buf.shape[0], n_region), dtype=np.float32)
     for ch in range(buf.shape[0]):
-        out[ch] = np.interp(pos, idx, buf[ch])
+        out[ch] = np.interp(pos, idx, buf[ch, a:a + len(idx)])
     out *= np.minimum(1.0, (1.0 - k) * 8.0).astype(np.float32)   # (no click at the very end)
     buf[:, a:a + n_region] = out
     buf[:, a + n_region:] = 0.0
@@ -279,7 +287,7 @@ def fx_phaser(x, sr, bpm, p):
         c = (w - 1) / (w + 1)
         sos = np.tile([c, 1.0, 0.0, 1.0, c, 0.0], (stages, 1))
         seg = x[:, bi:b] + fb * last[:, None]
-        y, zi = signal.sosfilt(sos, seg, axis=-1, zi=zi)
+        y, zi = dsp.sosfilt(sos, seg, axis=-1, zi=zi)
         last = y[:, -1].astype(np.float32)
         out[:, bi:b] = 0.5 * x[:, bi:b] + 0.5 * (x[:, bi:b] * (1 - depth) + y * depth)
     return out.astype(np.float32)
@@ -292,8 +300,8 @@ def fx_reverse(x, sr, bpm, p):
 def fx_telephone(x, sr, bpm, p):
     """A small speaker: only the middle frequencies, a little overdriven."""
     lo, hi = float(p["low_hz"]), min(float(p["high_hz"]), sr * 0.45)
-    sos = signal.butter(4, [max(30.0, lo), max(lo + 50.0, hi)], "bandpass", fs=sr, output="sos")
-    y = signal.sosfilt(sos, x, axis=-1)
+    sos = dsp.butter(4, [max(30.0, lo), max(lo + 50.0, hi)], "bandpass", fs=sr, output="sos")
+    y = dsp.sosfilt(sos, x, axis=-1)
     d = max(1.0, float(p["drive"]))
     y = np.tanh(y * d) / np.tanh(d) * 0.9
     return y.astype(np.float32)
@@ -324,6 +332,25 @@ def fx_noise_riser(x, sr, bpm, p):
 
 
 # ---------------------------------------------------------------------- driver
+def reach(kind: str, a: int, b: int, params: dict | None, sr: int, bpm: float, N: int) -> tuple[int, int]:
+    """What an effect over samples a..b of a buffer of N samples has to do with outside of them: (the first sample
+    it reads, one past the last sample it changes)."""
+    if kind not in EFFECT_TYPES:
+        raise ValueError(f"Unknown effect '{kind}'")
+    p = {**default_params(kind), **(params or {})}
+    if kind == "backspin":
+        back = min(float(p["speed"]), 2.0 * a / max(1, b - a)) * (b - a) / 2
+        return max(0, a - max(64, int(back) + 4)), N
+    if kind == "tape_stop":
+        return a, N
+    if kind in ("echo", "delay"):
+        D, _fb, K = _repeats(sr, bpm, p)
+        return a, min(N, b + K * D)
+    if kind == "reverb":
+        return a, min(N, b + int(min(float(p["decay"]), 4.5) * 1.3 * sr) + int(0.015 * sr))
+    return a, b
+
+
 def apply_effect(buf: np.ndarray, a: int, length: int, spec: dict, sr: int, bpm: float) -> np.ndarray:
     """Apply one effect to `buf` (2, N) in place over [a, a+length). `buf`
     already includes TAIL_SECONDS of spare room at the end."""

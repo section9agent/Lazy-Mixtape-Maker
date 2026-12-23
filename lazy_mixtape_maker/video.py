@@ -4,15 +4,19 @@ artist and title of the current song in the lower-left corner. Output is an .mp4
 from __future__ import annotations
 
 import math
+import queue
 import random
+import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from . import audio_io, prefs
+from . import audio_io, gpu, prefs
 from .analysis import SongAnalysis
 from .audio_io import SR
 from .plan import MixPlan, timeline
@@ -377,6 +381,7 @@ class VideoSource:
         self.t_cur = -1.0          # source time of self.frame
         self.frame: bytes | None = None
         self.eof = False
+        self.used = -1             # the renderer's tick when it was last shown
         self._dur: float | None = None
 
     @property
@@ -399,7 +404,8 @@ class VideoSource:
         cmd = [audio_io.ffmpeg(), "-v", "error", "-nostdin"] + (["-stream_loop", "-1"] if looping else []) + [
                "-ss", f"{ss:.3f}", "-i", self.path, "-an",
                "-vf", fit_filter(self.path, self.w, self.h, self.FPS, self.fit), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * 12)
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * 3,
+                                     **audio_io._no_window())
         self.t_cur, self.eof = (at if looping else max(0.0, at)) - 1.0 / self.FPS, False
         self._advance(1)
 
@@ -425,11 +431,16 @@ class VideoSource:
             self._advance(int(round((s - self.t_cur) * self.FPS)))
         return self.frame
 
+    def near(self, s: float) -> bool:
+        """Would showing source time s just play on from here (without starting again)?"""
+        return self.proc is not None and self.t_cur - 0.5 / self.FPS <= s <= self.t_cur + 0.5
+
     def close(self):
         if self.proc is not None:
             try:
                 self.proc.kill()
                 self.proc.stdout.close()
+                self.proc.wait(2)                      # (so it doesn't linger as a finished process)
             except Exception:  # noqa: BLE001
                 pass
             self.proc = None
@@ -476,7 +487,7 @@ def _decode_clip(path, seconds: float = 12.0, fps: int = 12, size=(320, 180)):
     w, h = size
     cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(path), "-t", str(seconds), "-an",
            "-vf", f"fps={fps},scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-    raw = subprocess.run(cmd, capture_output=True, timeout=120).stdout
+    raw = subprocess.run(cmd, capture_output=True, timeout=120, **audio_io._no_window()).stdout
     n = len(raw) // (w * h * 3)
     if n < 1:
         raise ValueError("no video frames could be read")
@@ -557,10 +568,28 @@ class _ShaderInstance:
         self.uses_mouse = any("iMouse" in pr for pr in progs)
         self.uses_keys = any(k == "keyboard" for p in self.passes for k in (p["inputs"] or {}).values())
         self.uses_song = any(n in pr for pr in progs for n in songclock.UNIFORMS)
+        self.bytes = sum(2 * r.w * r.h * 16 if k.startswith("buffer") else 4 * VOLUME_SIZE ** 3 * 16
+                         if k.startswith("volume") else 4 * 6 * CUBE_SIZE ** 2 * 16 for k in self.buf)
         self.music: dict | None = None               # what the music is doing for this frame (see draw)
         self.mouse = (0.0, 0.0, 0.0, 0.0)
         self.frame = 0
         self.last_t = -1.0
+        self.reset()                                 # (new textures can hold anything until they're cleared)
+
+    def release(self):
+        """Give the graphics memory back (this visual isn't on screen any more)."""
+        for p in self.passes:
+            p["vao"].release()
+            p["prog"].release()
+        for b in self.buf.values():
+            for tex, fbo in b["t"]:
+                if fbo is not None:
+                    fbo.release()
+                tex.release()
+            for x in (b.get("fbo"), b.get("target"), *(b["pbo"] if isinstance(b.get("pbo"), list) else [b.get("pbo")])):
+                if x is not None:
+                    x.release()
+        self.passes, self.buf = [], {}
 
     def reset(self):
         self.frame = 0
@@ -663,7 +692,8 @@ class _ShaderInstance:
                     fbo.use()
                     r.ctx.viewport = (0, 0, r.w, r.h)
                     self._uniforms(p, t)
-                    p["vao"].render(r.mgl.TRIANGLE_STRIP)
+                    r.gpu.quad(p["vao"])
+                    r.gpu.step()
                     if b["mip"]:
                         tex.build_mipmaps()
                         tex._lmm_mips = True
@@ -677,7 +707,7 @@ class _ShaderInstance:
             fbo.use()
             r.ctx.viewport = (0, 0, r.w, r.h)
             self._uniforms(img, t)
-            img["vao"].render(r.mgl.TRIANGLE_STRIP)
+            r.gpu.quad(img["vao"])
         finally:
             r.ctx.clear_samplers(0, 4)              # (the samplers would otherwise apply to the next drawing too)
         self.frame += 1
@@ -691,7 +721,8 @@ class _ShaderInstance:
             r.ctx.viewport = (0, z * n, n, n)
             _set(p["prog"], "_lmm_vz", float(z))
             _set(p["prog"], "_lmm_vy", float(z * n))
-            p["vao"].render(r.mgl.TRIANGLE_STRIP)
+            r.gpu.quad(p["vao"])
+        r.gpu.step()
         w_idx = 1 - b["cur"]
         b["fbo"].read_into(b["pbo"], components=4, dtype="f4")
         b["t"][w_idx][0].write(b["pbo"])
@@ -706,7 +737,8 @@ class _ShaderInstance:
             r.ctx.viewport = (0, f * n, n, n)
             _set(p["prog"], "_lmm_face", f)
             _set(p["prog"], "_lmm_fy", float(f * n))
-            p["vao"].render(r.mgl.TRIANGLE_STRIP)
+            r.gpu.quad(p["vao"])
+        r.gpu.step()
         w_idx = 1 - b["cur"]
         cube = b["t"][w_idx][0]
         for f in range(6):
@@ -725,6 +757,7 @@ class GLRenderer:
         self.mgl = moderngl
         self.w, self.h = int(width), int(height)
         self.ctx = make_context()
+        self.gpu = gpu.of(self.ctx)
         self.audio = audio or AudioTexture(None)
         self.vbo = self.ctx.buffer(np.array([-1, -1, 1, -1, -1, 1, 1, 1], dtype="f4").tobytes())
         self.scene = []
@@ -749,9 +782,12 @@ class GLRenderer:
         self._samplers: dict = {}
         self._vnoise: dict = {}
         self._cubes: dict = {}
-        self.programs: dict[str, tuple] = {}
+        self.tick = 0                          # goes up with every finished picture
+        self.programs: dict[str, _ShaderInstance] = {}      # visuals ready to draw, the last used at the end
+        self._keys: dict[str, tuple] = {}
         self._media: dict = {}
         self.videos: dict[tuple, VideoSource] = {}
+        self._rgba: np.ndarray | None = None   # a video frame on its way to the graphics card
         self.cards: dict[str, tuple] = {}
         self.last_t = -1.0
         self.warnings: list[str] = []
@@ -759,10 +795,32 @@ class GLRenderer:
         self.vlm = None                        # jaguar.VLMRenderer, made the first time a Jaguar CD VLM effect is
 
     # -- shaders
+    KEEP_BYTES = 192 << 20                     # graphics memory for the feedback buffers of visuals not on screen
+    KEEP = 16
+
+    def _key(self, shader: Shader) -> str:
+        """A name for a visual's exact code (worked out again only when the code is another)."""
+        got = self._keys.get(shader.id)
+        if got is None or got[0] is not shader.source or got[1] is not shader.passes:
+            if len(self._keys) > 400:
+                self._keys.clear()
+            got = self._keys[shader.id] = (shader.source, shader.passes,
+                                           f"{shader.id}:{hash((shader.source, repr(shader.passes)))}")
+        return got[2]
+
+    def forget_unused(self, keep: int | None = None) -> None:
+        """Give back the graphics memory of the visuals used longest ago (never the two that can be on screen)."""
+        keep = self.KEEP if keep is None else keep
+        while len(self.programs) > keep or (len(self.programs) > 2 and
+                                            sum(i.bytes for i in self.programs.values()) > self.KEEP_BYTES):
+            self.programs.pop(next(iter(self.programs))).release()
+
     def instance(self, shader: Shader):
-        key = f"{shader.id}:{hash((shader.source, repr(shader.passes)))}"
-        got = self.programs.get(key)
-        if got is None:
+        key = self._key(shader)
+        got = self.programs.pop(key, None)
+        if got is not None:
+            self.programs[key] = got           # (the last used goes last)
+        else:
             try:
                 got = _ShaderInstance(self, shader)
             except ShaderError as e:
@@ -770,6 +828,7 @@ class GLRenderer:
                 self.warnings.append(f"'{shader.name}' failed to compile and was replaced: {msg[-1] if msg else ''}")
                 got = _ShaderInstance(self, BUILTIN["builtin:plasma"])
             self.programs[key] = got
+            self.forget_unused()
         return got
 
     def draw_shader(self, shader: Shader, t: float, frame: int, slot: int, audio_t: float | None = None,
@@ -811,20 +870,31 @@ class GLRenderer:
         """Put the video frame at `src_time` into scene `slot` (False if the file can't be read). fit: how a video
         of another shape fills the frame (see fit_filter)."""
         key = (path, loop, slot, fit)            # (one per side of a cross-fade: the same clip on two songs)
-        vs = self.videos.get(key)
+        vs = self.videos.pop(key, None)
+        if vs is None:                           # the other side's, if it just plays on (a cross-fade began or ended)
+            other = (path, loop, 1 - slot, fit)
+            o = self.videos.get(other)
+            if o is not None and o.used != self.tick and o.near(src_time):
+                vs = self.videos.pop(other)
         if vs is None:
-            vs = self.videos[key] = VideoSource(path, self.w, self.h, loop, fit)
+            vs = VideoSource(path, self.w, self.h, loop, fit)
+        self.videos[key] = vs
+        vs.used = self.tick
+        while len(self.videos) > self.KEEP_VIDEOS:       # (each has an ffmpeg of its own running)
+            self.videos.pop(next(iter(self.videos))).close()
         fr = vs.frame_at(src_time)
         if fr is None:
-            self.warnings.append(f"Couldn't read the video {Path(path).name}; a visual is shown instead.") \
-                if f"v:{path}" not in self.warnings else None
+            note = f"Couldn't read the video {Path(path).name}; a visual is shown instead."
+            if note not in self.warnings:                # (once: it's asked for on every frame)
+                self.warnings.append(note)
             return False
-        rgb = np.frombuffer(fr, np.uint8).reshape(self.h, self.w, 3)[::-1]
-        rgba = np.empty((self.h, self.w, 4), np.uint8)
-        rgba[..., :3] = rgb
-        rgba[..., 3] = 255
-        self.scene[slot][0].write(rgba.tobytes())
+        if self._rgba is None:
+            self._rgba = np.full((self.h, self.w, 4), 255, np.uint8)
+        self._rgba[..., :3] = np.frombuffer(fr, np.uint8).reshape(self.h, self.w, 3)[::-1]
+        self.scene[slot][0].write(self._rgba)
         return True
+
+    KEEP_VIDEOS = 3
 
     # -- textures and video clips a shader uses
     def sampler(self, filt: str, wrap: str, mip_ok: bool = False):
@@ -897,10 +967,12 @@ class GLRenderer:
         key = kind if flip else kind + "|noflip"
         got = self._media.get(key)
         if got is None:
+            self._forget_media()
             got = self._load_media(kind, flip)
             self._media[key] = got
         if got is False:
             return None
+        got["used"] = self.tick
         if got["frames"] is not None:
             frames = got["frames"]
             i = int(max(t, 0.0) * got["fps"]) % len(frames)
@@ -908,6 +980,20 @@ class GLRenderer:
                 got["tex"].write(frames[i].tobytes())
                 got["cur"] = i
         return got["tex"]
+
+    def _forget_media(self, limit: int = 96 << 20) -> None:
+        """Before loading another texture or clip: drop ones that aren't on screen when there's a lot loaded."""
+        def size(g):
+            f = g["frames"]
+            return len(f) * f[0].nbytes if f else g["tex"].size[0] * g["tex"].size[1] * 4
+        have = {k: g for k, g in self._media.items() if g}
+        total = sum(size(g) for g in have.values())
+        for k, g in sorted(have.items(), key=lambda x: x[1].get("used", 0)):
+            if total <= limit or g.get("used", 0) >= self.tick - 1:
+                break
+            total -= size(g)
+            g["tex"].release()
+            del self._media[k]
 
     def _load_media(self, kind: str, flip: bool = True):
         from .visuals import kind_media, media_path
@@ -988,7 +1074,9 @@ class GLRenderer:
         _set(self.comp, "rectA", tuple(float(x) for x in ra))
         _set(self.comp, "rectB", tuple(float(x) for x in rb))
         _set(self.comp, "res", (float(self.w), float(self.h)))
-        self.comp_vao.render(self.mgl.TRIANGLE_STRIP)
+        self.gpu.quad(self.comp_vao)
+        self.gpu.finish()                      # (the window and the sound carry on while the card finishes)
+        self.tick += 1
         return self.out.read(components=3)
 
     def reset_state(self):
@@ -1039,24 +1127,32 @@ class GLRenderer:
             pass
 
 
+def ready_made(shader: Shader, w: int, h: int) -> np.ndarray | None:
+    """The picture of a visual that has one made in advance (the VLM's effects: each takes seconds of Jaguar time)."""
+    if not shader.is_jaguar:
+        return None
+    from PIL import Image
+
+    from . import jaguar
+    try:
+        b, e = jaguar.parse(shader.source)
+        im = Image.open(jaguar.thumb_path(b, e)).convert("RGB")
+    except (OSError, jaguar.JaguarError):
+        return None
+    x0, y0, x1, y1 = jaguar.crop_for(w, h)
+    im = im.crop((int(x0 * im.width), int(y0 * im.height), int(x1 * im.width), int(y1 * im.height)))
+    return np.asarray(im.resize((w, h), Image.Resampling.BILINEAR)).copy()
+
+
 def preview_frame(shader: Shader, t: float = 4.0, size=(256, 144), renderer: GLRenderer | None = None) -> np.ndarray:
     """A single RGB frame (h, w, 3) of one shader, for the visuals picker."""
     own = renderer is None
     r = renderer or GLRenderer(*size)
     try:
-        if shader.is_jaguar:  # made in advance (each takes seconds of Jaguar time); drawn if one is missing
-            from PIL import Image
-            from . import jaguar
-            try:
-                b, e = jaguar.parse(shader.source)
-                im = Image.open(jaguar.thumb_path(b, e)).convert("RGB")
-                cw, ch = r.w, r.h
-                x0, y0, x1, y1 = jaguar.crop_for(cw, ch)
-                im = im.crop((int(x0 * im.width), int(y0 * im.height), int(x1 * im.width), int(y1 * im.height)))
-                return np.asarray(im.resize((cw, ch), Image.Resampling.BILINEAR)).copy()
-            except (OSError, jaguar.JaguarError):
-                r.draw_shader(shader, t, int(t * 30), 0)
-        elif shader.is_milk:    # (warms itself up)
+        got = ready_made(shader, r.w, r.h)
+        if got is not None:
+            return got
+        if shader.is_engine:    # (it warms itself up)
             r.draw_shader(shader, t, int(t * 30), 0)
         elif shader.passes:   # feedback buffers need a run-up of frames
             n = min(60, max(1, int(t * 15)))
@@ -1064,6 +1160,7 @@ def preview_frame(shader: Shader, t: float = 4.0, size=(256, 144), renderer: GLR
                 tk = t * k / max(1, n - 1)
                 r.update_audio(tk)
                 r.draw_shader(shader, tk, k, 0)
+                r.gpu.finish()
         else:
             r.update_audio(t)
             r.draw_shader(shader, t, int(t * 30), 0)
@@ -1110,6 +1207,25 @@ def _state_at(t: float, starts, wins, raw: bool = False):
 
 
 # ------------------------------------------------------------------------ the render
+class SongCover:
+    """The cover picture inside a song's file, taken out the first time it's drawn (a mix can have hundreds)."""
+
+    def __init__(self, path, out):
+        self.path, self.out = str(path), str(out)
+        self._got: str | None | bool = False
+
+    def __str__(self):
+        return f"in:{self.path}"
+
+    def file(self) -> str | None:
+        if self._got is False:
+            try:
+                self._got = self.out if audio_io.extract_cover(self.path, self.out) else None
+            except Exception:  # noqa: BLE001
+                self._got = None
+        return self._got
+
+
 @dataclass
 class Segment:
     """One stretch of the video: a song (or a marker in the studio) with its visual and card."""
@@ -1118,7 +1234,7 @@ class Segment:
     shader: str = "builtin:plasma"
     artist: str = ""
     title: str = ""
-    cover: str | None = None
+    cover: "str | SongCover | None" = None
     video: str | None = None     # a video file supplies the picture instead of the visual
     vstart: float = 0.0          # video time at `start` (when vcurve is not given)
     vcurve: object = None        # tempo curve of the song (mixes): video time = vcurve.src_time(t - start)
@@ -1189,7 +1305,7 @@ class FrameComposer:
         return c or songclock.SongClock.plain(self.bpm or 120.0, self.starts[i] if i < len(self.starts) else 0.0, i)
 
     def draw(self, r: "GLRenderer", t: float, k: int) -> bytes:
-        vs, segs = self.vs, self.segments
+        segs = self.segments
         h = r.h
         r.update_audio(t)
         out_i, in_i, u = _state_at(t, self.starts, self.wins, raw=True)
@@ -1211,7 +1327,9 @@ class FrameComposer:
         if self.overlay:
             def card_for(i):
                 sg = segs[i]
-                return r.card(f"{sg.uid}|{sg.artist}|{sg.title}|{sg.cover}", lambda: make_card(sg.artist, sg.title, sg.cover, h, int(r.w * 0.55)))
+                return r.card(f"{sg.uid}|{sg.artist}|{sg.title}|{sg.cover}", lambda: make_card(
+                    sg.artist, sg.title, sg.cover.file() if isinstance(sg.cover, SongCover) else sg.cover, h,
+                    int(r.w * 0.55)))
 
             ca = card_for(in_i)
             aa = min(1.0, t / 1.5)
@@ -1221,6 +1339,61 @@ class FrameComposer:
                 cb = card_for(out_i)
                 ab = _smooth(1.0 - 2.0 * us)
         return r.composite(mixab, ca, aa, cb, ab, fade, trans)
+
+
+class _Encoder:
+    """ffmpeg making the video: frames are handed over on a thread of their own, so the next one is being drawn while
+    the last one is being taken (a couple can wait in between)."""
+
+    def __init__(self, cmd):
+        self._err = tempfile.TemporaryFile()
+        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._err,
+                                      **audio_io._no_window(gentle=True))
+        audio_io.go_gently(self._proc.pid)
+        self._q: queue.Queue = queue.Queue(3)
+        self._broken = False
+        self._thread = threading.Thread(target=self._feed, name="encode", daemon=True)
+        self._thread.start()
+
+    def _feed(self):
+        while (frame := self._q.get()) is not None:
+            if not self._broken:
+                try:
+                    self._proc.stdin.write(frame)
+                except (OSError, ValueError):
+                    self._broken = True
+
+    def write(self, frame: bytes) -> None:
+        if self._broken:
+            said = self._said()
+            if self._proc.returncode != 0:
+                raise audio_io.AudioError("ffmpeg stopped unexpectedly: " + said)
+            return                                  # (it's done: the sound ended a frame or so before the picture)
+        self._q.put(frame)
+
+    def _said(self) -> str:
+        self._proc.wait()
+        self._err.seek(0)
+        return self._err.read().decode(errors="replace")[:500]
+
+    def finish(self) -> None:
+        self._q.put(None)
+        self._thread.join()
+        try:
+            self._proc.stdin.close()
+        except OSError:
+            pass
+        said = self._said()
+        self._err.close()
+        if self._proc.returncode != 0:
+            raise audio_io.AudioError("ffmpeg could not encode the video: " + said)
+
+    def kill(self) -> None:
+        self._proc.kill()
+        self._broken = True
+        if self._thread.is_alive():
+            self._q.put(None)
+            self._thread.join(5)
 
 
 def render_segments(segments: list[Segment], wins: list, seconds: float, out_path, vs: VideoSettings,
@@ -1243,25 +1416,18 @@ def render_segments(segments: list[Segment], wins: list, seconds: float, out_pat
     n_frames = int(math.ceil(seconds * vs.fps))
     comp = FrameComposer(segments, wins, seconds, vs, shaders, bpm)
     r = GLRenderer(w, h, AudioTexture(texture_audio, texture_sr), fps=vs.fps)
-    proc = None
+    enc = None
     try:
-        proc = subprocess.Popen(_encode_cmd(w, h, vs.fps, audio_path, out_path, vs),
-                                stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        enc = _Encoder(_encode_cmd(w, h, vs.fps, audio_path, out_path, vs))
         for k in range(n_frames):
             if k % 8 == 0:
                 check()
                 say(f"rendering video {k}/{n_frames}", k / max(1, n_frames))
-            proc.stdin.write(comp.draw(r, k / vs.fps, k))
-        proc.stdin.close()
-        err = proc.stderr.read().decode(errors="replace")
-        if proc.wait() != 0:
-            raise audio_io.AudioError("ffmpeg could not encode the video: " + err[:500])
-    except BrokenPipeError:
-        err = proc.stderr.read().decode(errors="replace")
-        raise audio_io.AudioError("ffmpeg stopped unexpectedly: " + err[:500]) from None
+            enc.write(comp.draw(r, k / vs.fps, k))
+        enc.finish()
     except BaseException:
-        if proc is not None:
-            proc.kill()
+        if enc is not None:
+            enc.kill()
         if out_path.exists():
             try:
                 out_path.unlink()
@@ -1276,33 +1442,66 @@ def render_segments(segments: list[Segment], wins: list, seconds: float, out_pat
             "visuals": [(Path(sg.video).name if sg.video else s.name) for s, sg in zip(comp.shader_of, segments)]}
 
 
+def work_folder(out_path):
+    """A temporary folder for a video's soundtrack: where the video is going (a mix of several hours takes several
+    GB, and there has to be room there anyway), else the usual place. What a crash left there earlier is cleared."""
+    parent = Path(out_path).resolve().parent
+    try:
+        for old in [*parent.glob(".lmm-work-*"), *parent.glob(".lmm-render-*.tmp")]:
+            if time.time() - old.stat().st_mtime > 86400:
+                shutil.rmtree(old) if old.is_dir() else old.unlink()
+    except OSError:
+        pass
+    try:
+        t = tempfile.TemporaryDirectory(prefix=".lmm-work-", dir=parent, ignore_cleanup_errors=True)
+    except OSError:
+        t = tempfile.TemporaryDirectory(prefix="lmm-work-", ignore_cleanup_errors=True)
+    return _AsPath(t)
+
+
+class _AsPath:
+    def __init__(self, t):
+        self.t = t
+
+    def __enter__(self) -> Path:
+        return Path(self.t.__enter__())
+
+    def __exit__(self, *exc):
+        return self.t.__exit__(*exc)
+
+
 def render_video(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str], out_path,
                  vs: VideoSettings | None = None, shaders: ShaderLibrary | None = None,
-                 audio: np.ndarray | None = None, progress=None, cancel=None, extra: dict | None = None) -> dict:
-    """Render the whole mix to an mp4 (`extra` = the session's extra, which holds the covers you chose). `audio` is the already rendered mix (else it is rendered here)."""
-    from .render import ScratchMix, render_mix
+                 audio=None, progress=None, cancel=None, extra: dict | None = None) -> dict:
+    """Render the whole mix to an mp4 (`extra` = the session's extra, which holds the covers you chose). `audio` is
+    the already rendered mix, as an array or a saved file (audio_io.Sound); else it is rendered here."""
+    from .render import save_mix
 
     vs = vs or VideoSettings()
     shaders = shaders or ShaderLibrary()
     say = progress or (lambda msg, frac: None)
-    if audio is None:
-        with ScratchMix(Path(out_path).parent) as scratch:     # (a long mix is built on the disk, not in memory)
-            audio = render_mix(plan, lib, paths, progress=lambda m, f: say(m, 0.3 * f), scratch=scratch)
-            res = render_video(plan, lib, paths, out_path, vs, shaders, audio, progress, cancel, extra)
-            del audio
-            return res
-    if cancel and cancel():
-        raise Cancelled("Cancelled")
-    seconds = audio.shape[1] / SR
-    with tempfile.TemporaryDirectory(prefix="lmm_video_") as tmp:
-        tmp = Path(tmp)
-        wav = tmp / "mix.wav"
-        audio_io.write_audio(wav, audio)
-        from . import songinfo
-        covers = songinfo.overrides(extra, tmp) if extra else None
-        segs, wins = build_mix_segments(plan, lib, paths, vs, shaders, tmp, seconds, covers)
-        return render_segments(segs, wins, seconds, out_path, vs, shaders, wav, audio, SR,
-                               progress=lambda m, f: say(m, 0.3 + 0.7 * f), cancel=cancel, bpm=plan.master_bpm)
+    with work_folder(out_path) as tmp:
+        if not isinstance(audio, audio_io.Sound):          # ffmpeg needs the soundtrack as a file
+            wav = tmp / "mix.wav"
+            if audio is None:
+                save_mix(plan, lib, paths, wav, progress=lambda m, f: say(m, 0.3 * f))
+            else:
+                audio_io.write_audio(wav, audio)
+            sound = audio_io.Sound(wav)
+        else:
+            sound = audio
+        try:
+            if cancel and cancel():
+                raise Cancelled("Cancelled")
+            seconds = sound.shape[1] / SR
+            from . import songinfo
+            covers = songinfo.overrides(extra, tmp) if extra else None
+            segs, wins = build_mix_segments(plan, lib, paths, vs, shaders, tmp, seconds, covers)
+            return render_segments(segs, wins, seconds, out_path, vs, shaders, sound.path, sound, SR,
+                                   progress=lambda m, f: say(m, 0.3 + 0.7 * f), cancel=cancel, bpm=plan.master_bpm)
+        finally:
+            if sound is not audio:
+                sound.close()
 
 
 def build_mix_segments(plan: MixPlan, lib: dict, paths: dict, vs: VideoSettings, shaders: ShaderLibrary,
@@ -1316,14 +1515,7 @@ def build_mix_segments(plan: MixPlan, lib: dict, paths: dict, vs: VideoSettings,
     for t, sid, st, slot in zip(plan.tracks, chosen, starts, slots):
         path = paths.get(t.song_id)
         if t.song_id not in covers:
-            cover = None
-            if path:
-                p = Path(tmp_dir) / f"cover_{len(covers)}.jpg"
-                try:
-                    cover = str(p) if audio_io.extract_cover(path, p) else None
-                except Exception:  # noqa: BLE001
-                    cover = None
-            covers[t.song_id] = cover
+            covers[t.song_id] = SongCover(path, Path(tmp_dir) / f"cover_{t.song_id}.jpg") if path else None
         an = lib[t.song_id]
         seg = Segment(t.uid, st, sid, an.artist, an.title, covers[t.song_id], trans=vs.transitions.get(t.uid))
         from . import songclock

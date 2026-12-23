@@ -11,8 +11,9 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .. import songinfo
-from ..plan import SR, timeline as build_timeline
+from ..plan import SR
 from ..video import AudioTexture, FrameComposer, build_mix_segments
+from .lazy import on_screen
 from .panels import fmt_time
 from .workers import FrameWorker
 
@@ -123,7 +124,7 @@ class VideoPreviewWindow(QWidget):
 
     # --------------------------------------------------------------- loop
     def _tick(self):
-        if not self.isVisible():
+        if not on_screen(self):
             return
         m = self.main
         self._sync_audio()

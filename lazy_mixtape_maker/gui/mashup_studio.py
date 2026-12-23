@@ -956,6 +956,12 @@ class MashupStudio(TaskMixin, QMainWindow):
         def done(path):
             self._render_path = path
             self._play(path)
+            for old in self.tmp.glob("preview_*.wav"):             # (40 MB each: only the one that's playing is kept)
+                if old != Path(path):
+                    try:
+                        old.unlink()
+                    except OSError:                                # still in use: next time
+                        pass
         self.run_task("Getting the mashup ready…", job, done, self._failed)
 
     def _failed(self, msg):

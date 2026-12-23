@@ -246,6 +246,21 @@ def cached(song_id: str) -> dict[str, Path] | None:
     return out if out and all(p.exists() for p in out.values()) else None
 
 
+def listed(song_ids) -> dict[str, list[str] | None]:
+    """The stems each of these songs has been split into (None: not split), going by the stems folder's own lists.
+    For a whole mix at once: cached() also looks whether every file is there, which takes a while for hundreds of
+    songs, above all on an external drive."""
+    from . import project
+    root, legacy = cache_root(), project.legacy_stems()
+    have = _scan(root)
+    old = _scan(legacy) if legacy != root else {}
+    out = {}
+    for sid in song_ids:
+        d = have.get(sid) or old.get(sid)
+        out[sid] = (sorted(_index["meta"].get(d) or []) or None) if d is not None else None
+    return out
+
+
 def forget(song_id: str) -> None:
     shutil.rmtree(song_dir(song_id), ignore_errors=True)
     _forget_index()
@@ -433,18 +448,33 @@ def lag(song_id: str, path) -> float:
     return float(meta.get("lag") or 0.0)
 
 
-def load(song_id: str, stem: str, sr: int | None = None):
-    """A stem as float32 audio (frames, channels) at `sr` (default: as stored)."""
+def load(song_id: str, stem: str, sr: int | None = None, mono: bool = False):
+    """A stem as float32 audio (frames, channels) at `sr` (default: as stored); (frames,) with `mono`."""
+    from math import gcd
+
     import numpy as np
     import soundfile as sf
 
     hit = cached(song_id)
     if not hit or stem not in hit:
         raise StemsError(f"No '{stem}' stem for this song yet.")
-    y, file_sr = sf.read(str(hit[stem]), dtype="float32", always_2d=True)
-    if sr and sr != file_sr:
+    with sf.SoundFile(str(hit[stem])) as f:
+        g = gcd(int(sr or f.samplerate), int(f.samplerate))
+        up, down = int(sr or f.samplerate) // g, f.samplerate // g
+        if up == down == 1:
+            y = f.read(dtype="float32", always_2d=True)
+            return y.mean(axis=1) if mono else y
         from scipy.signal import resample_poly
-        from math import gcd
-        g = gcd(int(sr), int(file_sr))
-        y = resample_poly(y, sr // g, file_sr // g, axis=0).astype(np.float32)
-    return y
+        # half a minute at a time, each with a little of what's around it, which is all the filter looks at
+        size, side, parts, at, n = 30 * f.samplerate // down * down, 20 * max(up, down) * down, [], 0, f.frames
+        while at < n:
+            lo, hi = max(0, at - side), min(n, at + size + side)
+            f.seek(lo)
+            x = f.read(hi - lo, dtype="float32", always_2d=True)
+            if mono:
+                x = x.mean(axis=1)
+            z = resample_poly(x, up, down, axis=0)
+            first, last = (at - lo) // down * up, -(-(min(n, at + size) - lo) * up // down)
+            parts.append(z[first:last].astype(np.float32))
+            at += size
+        return np.concatenate(parts) if parts else np.zeros((0,) if mono else (0, f.channels), np.float32)

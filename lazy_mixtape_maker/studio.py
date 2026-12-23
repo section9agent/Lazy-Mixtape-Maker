@@ -9,7 +9,6 @@ import dataclasses
 import json
 import re
 import subprocess
-import tempfile
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,14 +16,12 @@ from pathlib import Path
 import numpy as np
 
 from . import audio_io
-from .video import Segment, VideoSettings, pick_visuals, render_segments
+from .video import Segment, VideoSettings, pick_visuals, render_segments, work_folder
 from .visuals import BUILTIN, ShaderLibrary
 
 FORMAT = "lazy-mixtape-visualization"
 VERSION = 1
-TEXTURE_SR = 22050
-LONG_TEXTURE_SR = 11025          # for very long files, to keep memory sane
-LONG_SECONDS = 40 * 60
+TEXTURE_SR = 22050               # what the visuals listen to
 
 
 def _uid() -> str:
@@ -347,7 +344,7 @@ def import_cue_file(path) -> list[dict]:
 # ------------------------------------------------------------------ audio helpers
 def probe_duration(path) -> float:
     err = subprocess.run([audio_io.ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path)],
-                         capture_output=True, text=True).stderr
+                         capture_output=True, text=True, **audio_io._no_window()).stderr
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
 
@@ -377,18 +374,22 @@ def make_playback_copy(path, out_path) -> str:
     """44.1 kHz stereo 16-bit FLAC the preview player can stream (any length, no big arrays)."""
     cmd = [audio_io.ffmpeg(), "-v", "error", "-nostdin", "-y", "-i", str(path), "-vn", "-ac", "2", "-ar", "44100",
            "-sample_fmt", "s16", "-c:a", "flac", "-compression_level", "0", str(out_path)]
-    proc = subprocess.run(cmd, capture_output=True)
+    proc = subprocess.run(cmd, capture_output=True, **audio_io._no_window())
     if proc.returncode != 0:
         raise audio_io.AudioError("Couldn't prepare the audio for playback: " + proc.stderr.decode(errors="replace")[:300])
     return str(out_path)
 
 
-def segment_energies(mono: np.ndarray, sr: int, bounds: list[tuple[float, float]]) -> list[float]:
-    """0..1 'how loud/intense' per song (loudness rank among the songs), for the app-chosen visuals."""
+def segment_energies(mono, sr: int, bounds: list[tuple[float, float]]) -> list[float]:
+    """0..1 'how loud/intense' per song (loudness rank among the songs), for the app-chosen visuals.
+    mono: an array (n,), or an audio_io.Sound with one channel."""
+    part = (lambda a, b: mono[:, a:b][0]) if len(mono.shape) == 2 else (lambda a, b: mono[a:b])
     rms = []
     for a, b in bounds:
-        seg = mono[int(a * sr): max(int(a * sr) + 1, int(b * sr))]
-        rms.append(float(np.sqrt(np.mean(seg ** 2))) if len(seg) else 0.0)
+        a, b = int(a * sr), max(int(a * sr) + 1, int(b * sr))
+        b = min(b, mono.shape[-1])
+        total = sum(float(np.sum(np.square(part(k, min(b, k + (1 << 20))), dtype=np.float64))) for k in range(a, b, 1 << 20))
+        rms.append(float(np.sqrt(total / (b - a))) if b > a else 0.0)
     n = len(rms)
     if n < 2:
         return [0.5] * n
@@ -417,7 +418,7 @@ def fade_windows(times: list[float], blend: float) -> list[tuple[float, float]]:
 
 
 def build_segments(p: StudioProject, shaders: ShaderLibrary, seconds: float,
-                   energies_from: tuple[np.ndarray, int] | None = None, file_cover: str | None = None):
+                   energies_from: tuple | None = None, file_cover: str | None = None):
     """-> (segments, fade windows) for the renderer and for live previews."""
     ms = effective_markers(p)
     ms[0] = dataclasses.replace(ms[0], time=0.0)
@@ -478,18 +479,19 @@ def render_studio(p: StudioProject, out_path, shaders: ShaderLibrary | None = No
     if not Path(p.audio).is_file():
         raise audio_io.AudioError(f"The audio file can't be found: {p.audio}")
     say = progress or (lambda m, f: None)
-    long = (p.duration or probe_duration(p.audio)) > LONG_SECONDS
-    sr = LONG_TEXTURE_SR if long else TEXTURE_SR
     say("reading the audio…", 0.0)
-    mono = audio_io.decode(p.audio, sr=sr, channels=1)
-    seconds = mono.shape[1] / sr
-    p.duration = seconds
-    with tempfile.TemporaryDirectory(prefix="lmm_studio_") as tmp:
-        cover = Path(tmp) / "cover.jpg"
-        file_cover = str(cover) if audio_io.extract_cover(p.audio, cover) else None
-        segs, wins = build_segments(p, shaders, seconds, (mono[0], sr), file_cover)
-        return render_segments(segs, wins, seconds, out_path, p.video, shaders, p.audio, mono, sr,
-                               progress=lambda m, f: say(m, 0.05 + 0.95 * f), cancel=cancel)
+    with work_folder(out_path) as tmp:              # (the sound the visuals hear is kept there: any length will do)
+        sound = audio_io.Sound(audio_io.to_wav(p.audio, tmp / "sound.wav", TEXTURE_SR, 1))
+        try:
+            seconds = sound.shape[1] / TEXTURE_SR
+            p.duration = seconds
+            cover = tmp / "cover.jpg"
+            file_cover = str(cover) if audio_io.extract_cover(p.audio, cover) else None
+            segs, wins = build_segments(p, shaders, seconds, (sound, TEXTURE_SR), file_cover)
+            return render_segments(segs, wins, seconds, out_path, p.video, shaders, p.audio, sound, TEXTURE_SR,
+                                   progress=lambda m, f: say(m, 0.05 + 0.95 * f), cancel=cancel)
+        finally:
+            sound.close()
 
 
 class StudioHistory:

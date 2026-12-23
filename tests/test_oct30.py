@@ -234,6 +234,8 @@ def test_video_size_can_be_changed_in_the_mix_window(app, tmp_path):
     w, _ = _mix_window(tmp_path)
     s = w.state
     panel = w.visuals
+    w.bottom.setCurrentWidget(panel)                                       # (a tab only follows changes while it's open)
+    app.processEvents()
     labels = [panel.res.itemText(i) for i in range(panel.res.count())]
     assert panel.res.currentText().startswith("1280")
     panel.res.setCurrentIndex(labels.index("1920 × 1080 (Full HD)"))      # a pick sticks

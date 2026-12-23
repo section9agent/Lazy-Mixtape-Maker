@@ -1,6 +1,7 @@
-"""Long mixes (hours) are built on the disk instead of in memory, and saved a piece at a time, so exporting a
-7-hour mix doesn't run out of memory; a WAV too big for the WAV format becomes RF64."""
+"""A mix is saved as it's made, a few seconds at a time, so exporting a 7-hour one takes no more memory than a short
+one; a WAV too big for the WAV format becomes RF64."""
 import sys
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -10,11 +11,11 @@ import soundfile as sf
 sys.path.insert(0, str(Path(__file__).parent))
 import synth  # noqa: E402
 
-from lazy_mixtape_maker import audio_io, render  # noqa: E402
+from lazy_mixtape_maker import audio_io  # noqa: E402
 from lazy_mixtape_maker.audio_io import SR
 from lazy_mixtape_maker.engine import export_session, new_session
-from lazy_mixtape_maker.plan import MixSettings
-from lazy_mixtape_maker.render import ScratchMix, master_limit, render_mix
+from lazy_mixtape_maker.plan import MixSettings, plan_mix
+from lazy_mixtape_maker.render import Limiter, master_limit, render_mix, save_mix
 
 SHORT = [("intro", 4), ("verse", 8), ("chorus", 8), ("outro", 4)]
 
@@ -30,31 +31,77 @@ def session(tmp_path_factory):
     return s
 
 
-def test_a_long_mix_is_built_on_the_disk_and_sounds_the_same(session, tmp_path, monkeypatch):
+def leftovers(folder):
+    return [p.name for p in folder.iterdir() if ".part" in p.name or p.name.startswith(".")]
+
+
+def test_a_mix_is_saved_as_its_made_and_sounds_the_same(session, tmp_path):
     plan, lib, paths = session.plan, session.library, session.paths
     ref = render_mix(plan, lib, paths)
-    monkeypatch.setattr(render, "BIG_MIX_BYTES", 1000)          # anything counts as long
-    with ScratchMix(tmp_path) as scratch:
-        got = render_mix(plan, lib, paths, scratch=scratch)
-        assert isinstance(got.base, np.memmap) or isinstance(got, np.memmap)
-        assert list(tmp_path.glob(".lmm-render-*.tmp"))          # in the folder it's saved to
-        assert got.shape == ref.shape and np.allclose(got, ref, atol=1e-6)
-        del got
-    assert not list(tmp_path.glob(".lmm-render-*.tmp"))          # and gone afterwards
+    for ext in (".flac", ".wav", ".mp3"):
+        steps = []
+        out, seconds = save_mix(plan, lib, paths, tmp_path / f"mix{ext}", progress=lambda m, f: steps.append(f))
+        assert out == tmp_path / f"mix{ext}" and abs(seconds - ref.shape[1] / SR) < 1e-6
+        assert len(steps) > 5 and steps == sorted(steps) and steps[-1] <= 1.0
+        if ext != ".mp3":
+            got, sr = sf.read(str(out), dtype="float32")
+            assert sr == SR and got.shape == ref.T.shape and np.abs(got.T - ref).max() < 2e-6
+        else:
+            assert abs(audio_io.decode(out).shape[1] / SR - seconds) < 0.2
+    assert leftovers(tmp_path) == []
 
 
-def test_export_of_a_long_mix(session, tmp_path, monkeypatch):
+def test_saving_takes_little_memory(session, tmp_path):
+    def most(plan):
+        tracemalloc.start()
+        try:
+            _, seconds = save_mix(plan, session.library, session.paths, tmp_path / "mix.wav")
+            return seconds, tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    ids, how = list(session.library), MixSettings(seed=1, overlap_bars=4)
+    short, some = most(plan_mix(session.library, ids, how))
+    long, more = most(plan_mix(session.library, ids * 4, how))
+    assert long > 3.5 * short and long * SR * 8 > 1.5 * more      # (in one go it would be 8 bytes a sample, and twice)
+    assert more < 1.25 * some + 4e6 and more < 80e6               # four times the length, the same memory
+
+
+def test_stopping_a_save_leaves_the_old_file_alone(session, tmp_path):
+    out = tmp_path / "mix.flac"
+    out.write_bytes(b"the one from yesterday")
+
+    def stop(msg, frac):
+        if frac > 0.4:
+            raise RuntimeError("Cancelled")
+    for ext in (".flac", ".mp3"):
+        with pytest.raises(RuntimeError, match="Cancelled"):
+            save_mix(session.plan, session.library, session.paths, out.with_suffix(ext), progress=stop)
+    assert out.read_bytes() == b"the one from yesterday"
+    assert not out.with_suffix(".mp3").exists() and leftovers(tmp_path) == []
+
+
+def test_if_the_old_file_is_in_use_the_new_one_goes_beside_it(session, tmp_path, monkeypatch):
+    out, real = tmp_path / "mix.flac", Path.replace
+
+    def busy(self, target):                                       # (what Windows says while a player has it open)
+        if Path(target) == out:
+            raise PermissionError(13, "in use")
+        return real(self, target)
+    monkeypatch.setattr(Path, "replace", busy)
+    got, _ = save_mix(session.plan, session.library, session.paths, out)
+    assert got.name == "mix (2).flac" and got.exists() and leftovers(tmp_path) == []
+
+
+def test_export_of_a_mix(session, tmp_path):
     ref = tmp_path / "ref.flac"
     export_session(session, ref, write_cue=False)
-    monkeypatch.setattr(render, "BIG_MIX_BYTES", 1000)
-    for ext in (".flac", ".mp3", ".wav"):
-        out = tmp_path / f"long{ext}"
-        res = export_session(session, out)
-        assert out.exists() and abs(res["seconds"] - sf.info(str(ref)).duration) < 0.01
+    for ext in (".mp3", ".wav"):
+        res = export_session(session, tmp_path / f"long{ext}")
+        assert Path(res["audio"]).exists() and Path(res["cue"]).exists() and Path(res["tracklist"]).exists()
+        assert abs(res["seconds"] - sf.info(str(ref)).duration) < 0.01
     a, _ = sf.read(str(ref))
-    b, _ = sf.read(str(tmp_path / "long.flac"))
+    b, _ = sf.read(str(tmp_path / "long.wav"))
     assert np.allclose(a, b, atol=1e-4)
-    assert not list(tmp_path.glob(".lmm-render-*.tmp"))
 
 
 def test_the_limiter_a_minute_at_a_time_is_the_same():
@@ -72,6 +119,12 @@ def test_the_limiter_a_minute_at_a_time_is_the_same():
     gain = uniform_filter1d(np.minimum(1.0, thr / (maximum_filter1d(peak, size=win * 4) + 1e-9)), size=win * 4)
     plain = (x * gain[None, :]).astype(np.float32)
     assert np.allclose(big, plain, atol=1e-6)
+    # and handed over in pieces of any size
+    lim, out, at = Limiter(SR), [], 0
+    for size in (5, 100_000, 1, 2_000_000, 44_100, n):
+        out.append(lim.push(x[:, at:at + size], last=at + size >= n))
+        at += size
+    assert np.allclose(np.concatenate(out, axis=1), plain, atol=1e-6)
 
 
 def test_a_wav_too_big_for_wav_becomes_rf64(tmp_path, monkeypatch):

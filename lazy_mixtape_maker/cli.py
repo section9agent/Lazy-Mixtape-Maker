@@ -16,6 +16,8 @@ def _progress():
     last = [""]
 
     def cb(msg, frac):
+        if sys.stderr is None:                              # (the packaged Windows app has no console)
+            return
         line = f"\r[{int(frac * 100):3d}%] {msg}"[:100].ljust(100)
         if line != last[0]:
             sys.stderr.write(line)
@@ -25,7 +27,8 @@ def _progress():
 
 
 def _done():
-    sys.stderr.write("\r" + " " * 100 + "\r")
+    if sys.stderr is not None:
+        sys.stderr.write("\r" + " " * 100 + "\r")
 
 
 def _fmt(sec):
@@ -56,7 +59,7 @@ def cmd_mix(args):
     from .playlist import expand_inputs
     files, from_playlist, missing = expand_inputs(args.inputs)
     for m in missing:
-        sys.stderr.write(f"Playlist entry not found, skipped: {m}\n")
+        print(f"Playlist entry not found, skipped: {m}", file=sys.stderr)
     if from_playlist:
         args.keep_order = True            # a playlist is mixed in its own order
     if len(files) < 2:
@@ -70,7 +73,7 @@ def cmd_mix(args):
     cb = _progress()
     session, errors = new_session(files, settings, cb, name=args.name or Path(args.output).stem)
     for f, e in errors.items():
-        sys.stderr.write(f"\nSkipped {f}: {e}")
+        print(f"\nSkipped {f}: {e}", file=sys.stderr)
     if args.session:
         save_session(session, args.session)
     res = export_session(session, args.output, cb)

@@ -557,7 +557,7 @@ class VLMRenderer:
         self.tex.use(0)
         self.prog["img"].value = 0
         self.prog["crop"].value = crop_for(r.w, r.h)
-        self.vao.render(r.mgl.TRIANGLE_STRIP)
+        r.gpu.quad(self.vao)
 
     def release(self) -> None:
         for p in self.players:

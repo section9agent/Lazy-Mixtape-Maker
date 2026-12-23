@@ -8,8 +8,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy import signal
-from scipy.ndimage import uniform_filter1d
+
+from . import dsp
 
 SUB_SECONDS = 0.1                      # BS.1770 400 ms blocks are built from 100 ms sub-blocks
 # name -> (strength 0..1, max boost dB, max cut dB), as in LUFS Lab
@@ -39,7 +39,7 @@ def k_weighting_sos(sr: int) -> np.ndarray:
 def subblocks(x: np.ndarray, sr: int) -> tuple[np.ndarray, int]:
     """K-weighted energy of each 100 ms piece of `x` (channels, samples): ((pieces, channels), hop)."""
     hop = int(round(SUB_SECONDS * sr))
-    y = signal.sosfilt(k_weighting_sos(sr), np.asarray(x, np.float64), axis=-1)
+    y = dsp.sosfilt(k_weighting_sos(sr), np.asarray(x, np.float64), axis=-1)
     m = (y.shape[-1] // hop) * hop
     return (y[:, :m] ** 2).reshape(y.shape[0], -1, hop).sum(axis=2).T, hop
 
@@ -77,7 +77,7 @@ def leveler_curve_db(sub: np.ndarray, hop: int, strength: float, max_boost: floa
     k = sub.shape[0]
     p_sub = sub.sum(axis=1) / hop
     l_int = integrated_lufs(block_powers(sub, hop))
-    p_st = uniform_filter1d(p_sub, size=10, mode="nearest")          # ~1 s window
+    p_st = dsp.uniform_filter1d(p_sub, size=10, mode="nearest")          # ~1 s window
     l_st = -0.691 + 10 * np.log10(p_st + 1e-12)
     d = np.clip(l_int - l_st, -max_cut, max_boost) * strength
     valid = l_st > (l_int - 12.0)          # don't chase silence, breaths, noise floor
@@ -85,7 +85,7 @@ def leveler_curve_db(sub: np.ndarray, hop: int, strength: float, max_boost: floa
         return np.zeros(k)
     d = np.interp(np.arange(k), np.flatnonzero(valid), d[valid])      # hold across gaps
     for _ in range(2):                                                # ~1.2 s triangular smoothing
-        d = uniform_filter1d(d, size=6, mode="nearest")
+        d = dsp.uniform_filter1d(d, size=6, mode="nearest")
     return d
 
 

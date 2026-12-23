@@ -5,9 +5,9 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+                               QLineEdit, QListWidget, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QVBoxLayout, QWidget)
 
 from ..video import AudioTexture
@@ -16,6 +16,7 @@ from .dialogs import AddVisualDialog, EditShaderDialog
 from ..remix import reacts_to_audio
 from .remix_studio import RemixStudio
 from .fit import FitImage
+from .lazy import VisualItem, WhenSeen, on_screen
 from .workers import FrameWorker
 
 ENERGY = (("calm", "Calm"), ("mid", "Medium"), ("high", "Intense"))
@@ -95,7 +96,7 @@ class MilkPresetDialog(QDialog):
         self.accept()
 
 
-class ShaderManager(QWidget):
+class ShaderManager(WhenSeen, QWidget):
     """List of every visual with a live, animated preview and the tools to look after them."""
     changed = Signal()                 # something was added, removed or renamed
     use_clicked = Signal(str)          # "use this one" (shader id)
@@ -108,6 +109,8 @@ class ShaderManager(QWidget):
         self._offset = 0.0
         self._frame_no = 0
         self.worker: FrameWorker | None = None
+        self._items: dict = {}
+        self._rev = None
         self._fake_audio = AudioTexture(None)
 
         lay = QHBoxLayout(self)
@@ -235,37 +238,39 @@ class ShaderManager(QWidget):
         it = self.list.currentItem()
         return self.shaders.get(it.data(Qt.ItemDataRole.UserRole)) if it else None
 
+    def refresh(self):
+        self.rebuild()
+
     def rebuild(self, keep: str | None = None):
         keep = keep or (self.current().id if self.current() else None)
         self._busy = True
+        self._stale, self._rev = False, self.shaders.rev
+        self.list.blockSignals(True)
         self.list.clear()
+        self._items = {}
         want = self.kind.currentData()
         for sh in self.shaders.all():
             if want in ("shadertoy", "milkdrop", "jaguar") and source_of(sh) != want:
                 continue
             tag = dict(ENERGY).get(sh.energy, "")
             fam = "MilkDrop · " if sh.is_milk else "Jaguar CD VLM · " if sh.is_jaguar else ""
-            it = QListWidgetItem(f"{sh.name}{' ⚠' if sh.warnings else ''}\n{fam}"
-                                 f"{ORIGINS.get(sh.origin, sh.origin)}"
-                                 f"{' · ' + sh.author if sh.author else ''} · {tag}"
-                                 f"{' · ♪ reacts to music' if reacts_to_audio(sh) else ' · static'}")
-            it.setData(Qt.ItemDataRole.UserRole, sh.id)
-            pm = self.thumbs.get(sh)
-            if pm:
-                it.setIcon(QIcon(pm))
+            it = self._items[sh.id] = VisualItem(
+                sh, self.thumbs, f"{sh.name}{' ⚠' if sh.warnings else ''}\n{fam}{ORIGINS.get(sh.origin, sh.origin)}"
+                f"{' · ' + sh.author if sh.author else ''} · {tag}"
+                f"{' · ♪ reacts to music' if reacts_to_audio(sh) else ' · static'}", QSize(220, 60))
             self.list.addItem(it)
             if sh.id == keep:
                 self.list.setCurrentItem(it)
         if self.list.currentItem() is None and self.list.count():
             self.list.setCurrentRow(0)
+        self.list.blockSignals(False)
         self._busy = False
         self._select()
 
     def _thumb(self, sid):
-        for r in range(self.list.count()):
-            it = self.list.item(r)
-            if it.data(Qt.ItemDataRole.UserRole) == sid and self.thumbs.pix.get(sid):
-                it.setIcon(QIcon(self.thumbs.pix[sid]))
+        it = self._items.get(sid)
+        if it is not None and self.isVisible():
+            self.list.update(self.list.indexFromItem(it))
 
     def _select(self):
         sh = self.current()
@@ -580,7 +585,7 @@ class ShaderManager(QWidget):
 
     def _tick(self):
         sh = self.current()
-        if not sh or self.worker is None:
+        if not sh or self.worker is None or not on_screen(self):
             return
         t = self._offset + (time.monotonic() - self._t0)
         self._frame_no += 1
@@ -600,6 +605,8 @@ class ShaderManager(QWidget):
             self.screen.setPixmap(QPixmap.fromImage(img))
 
     def showEvent(self, e):
+        if self._rev != self.shaders.rev:              # (visuals that came with a session, say)
+            self.rebuild()
         super().showEvent(e)
         if self.current():
             self._restart()

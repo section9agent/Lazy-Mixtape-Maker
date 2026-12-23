@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio_io
+from . import audio_io, listening
 
 ANALYSIS_VERSION = 4
 ASR = 22050
@@ -185,7 +185,7 @@ def _refine_tempo(y: np.ndarray, bpm0: float) -> tuple[float, float]:
     import librosa
 
     hop = 256
-    env = librosa.onset.onset_strength(y=y, sr=ASR, hop_length=hop)
+    env = librosa.onset.onset_strength(S=listening.first_look(y, ASR, hop)[0], sr=ASR, hop_length=hop)
     env = env / (env.max() + 1e-9)
     env = np.convolve(env, [0.25, 0.5, 0.25], mode="same")
     fr = ASR / hop
@@ -210,18 +210,12 @@ def _refine_fine(y: np.ndarray, bpm: float, b: float) -> tuple[float, float]:
     Here the grid is fitted to the actual transients in the waveform: the best phase is
     found in several slices of the song, then a robust straight line through those
     gives the true period and phase."""
-    from scipy.ndimage import uniform_filter1d
-
     sr = ASR
-    e = uniform_filter1d(np.abs(y).astype(np.float32), size=max(3, int(0.002 * sr)))
-    lag = max(2, int(0.003 * sr))
-    d = np.maximum(0.0, e[lag:] - e[:-lag])
-    d = np.concatenate([d, np.zeros(lag, dtype=d.dtype)])
-    d = uniform_filter1d(d, size=max(3, int(0.003 * sr)))
     p = 60.0 / bpm
     n_beats = int((len(y) / sr - b) / p)
     if n_beats < 24:
         return bpm, b
+    d = listening.rises(y, sr)
     for it in range(3):
         pts = []
         chunk = max(16, n_beats // 8)
@@ -380,7 +374,7 @@ def analyze_file(path, cache_dir=None, force: bool = False, progress=None) -> So
     tags = audio_io.read_tags(path)
 
     # audible region
-    rms = librosa.feature.rms(y=y, frame_length=2048, hop_length=HOP)[0]
+    mel, rms, low = listening.first_look(y, ASR, HOP, low=(30, 150))
     db = librosa.amplitude_to_db(rms, ref=1.0, amin=1e-5)
     active = np.where(db > -50)[0]
     if len(active):
@@ -390,30 +384,24 @@ def analyze_file(path, cache_dir=None, force: bool = False, progress=None) -> So
         audio_start, audio_end = 0.0, dur
 
     # tempo + beat grid
-    tick("tempo", 0.15)
-    oenv = librosa.onset.onset_strength(y=y, sr=ASR, hop_length=HOP)
-    tempo = float(np.atleast_1d(librosa.feature.tempo(onset_envelope=oenv, sr=ASR, hop_length=HOP,
-                                                       start_bpm=120, aggregate=np.median))[0])
-    bpm, b = _refine_tempo(y, _fold_bpm(tempo))
+    tick("tempo", 0.3)
+    oenv = librosa.onset.onset_strength(S=mel, sr=ASR, hop_length=HOP)
+    bpm, b = _refine_tempo(y, _fold_bpm(listening.tempo(oenv, ASR, HOP)))
     bpm, b = _refine_fine(y, bpm, b)
     bpm = _fold_bpm(bpm)
     p = 60.0 / bpm
 
     # key
     tick("key", 0.5)
-    yh = librosa.effects.harmonic(y, margin=3.0)
-    tuning = float(librosa.estimate_tuning(y=yh, sr=ASR))
-    chroma = librosa.feature.chroma_cqt(y=yh, sr=ASR, hop_length=HOP, tuning=tuning, norm=None,
-                                        fmin=float(librosa.note_to_hz("A2")), n_octaves=5)
+    yh = listening.harmonic(y, HOP, margin=3.0)
+    chroma = listening.chroma(yh, ASR, HOP, listening.tuning(yh, ASR, HOP))
+    del yh
     a, z = int(audio_start * ASR / HOP), max(int(audio_end * ASR / HOP), int(audio_start * ASR / HOP) + 2)
     tonic, mode, conf = _detect_key(chroma[:, a:z].mean(axis=1))
     chroma = chroma / (chroma.max(axis=0, keepdims=True) + 1e-9)
 
     # downbeat phase (4/4): kick/bass flux + overall onsets at each candidate phase
-    tick("downbeats", 0.35)
-    S = np.abs(librosa.stft(y, n_fft=2048, hop_length=HOP))
-    freqs = librosa.fft_frequencies(sr=ASR, n_fft=2048)
-    low = S[(freqs >= 30) & (freqs <= 150)].sum(axis=0)
+    tick("downbeats", 0.92)
     low_flux = np.maximum(0, np.diff(low, prepend=low[0]))
     m = min(len(low_flux), len(oenv))
     strength = 0.6 * low_flux[:m] / (low_flux.max() + 1e-9) + 0.4 * oenv[:m] / (oenv.max() + 1e-9)
@@ -441,7 +429,7 @@ def analyze_file(path, cache_dir=None, force: bool = False, progress=None) -> So
     origin = float(times[phase])
 
     # sections, bar-synchronous
-    tick("structure", 0.75)
+    tick("structure", 0.94)
     bar_len = 4 * p
     jmin = int(math.floor((audio_start + 0.1 - origin) / bar_len))
     while origin + jmin * bar_len < 0:
@@ -454,7 +442,7 @@ def analyze_file(path, cache_dir=None, force: bool = False, progress=None) -> So
         T = chroma.shape[1]
         bf = np.clip(librosa.time_to_frames(bar_lines, sr=ASR, hop_length=HOP), 0, T)
         bf = np.maximum.accumulate(bf)
-        mfcc = librosa.feature.mfcc(y=y, sr=ASR, n_mfcc=13, hop_length=HOP)[1:]
+        mfcc = librosa.feature.mfcc(S=mel, n_mfcc=13)[1:]
         rms_db = librosa.amplitude_to_db(rms[:T] if len(rms) >= T else np.pad(rms, (0, T - len(rms))), ref=1.0, amin=1e-5)
         F = np.vstack([chroma, mfcc[:, :T], rms_db[None, :T]])
         keep = np.where(np.diff(bf) > 0)[0]
@@ -474,12 +462,10 @@ def analyze_file(path, cache_dir=None, force: bool = False, progress=None) -> So
         sections = [Section(start=audio_start, end=audio_end, label="full", energy=0.5)]
 
     # loudness
-    tick("loudness", 0.92)
+    tick("loudness", 0.96)
     seg = y[int(audio_start * ASR): int(audio_end * ASR)]
     try:
-        import pyloudnorm as pyln
-
-        lufs = float(pyln.Meter(ASR).integrated_loudness(seg.astype(np.float64)))
+        lufs = listening.loudness(seg, ASR)
         if not np.isfinite(lufs):
             raise ValueError
     except Exception:

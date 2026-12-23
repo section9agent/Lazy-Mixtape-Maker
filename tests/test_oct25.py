@@ -168,7 +168,6 @@ def test_total_length_format():
 def test_export_both_renders_once(tmp_path, monkeypatch):
     _need_gl()
     monkeypatch.setenv("LMM_DATA_DIR", str(tmp_path / "data"))
-    from lazy_mixtape_maker import render
     from lazy_mixtape_maker.engine import export_both, new_session
     from lazy_mixtape_maker.plan import MixSettings
     from lazy_mixtape_maker.video import VideoSettings
@@ -179,14 +178,22 @@ def test_export_both_renders_once(tmp_path, monkeypatch):
                         tags={"title": n, "artist": "B"})
     s, _ = new_session(audio_io.list_audio_files([d]), MixSettings(seed=1, overlap_bars=2))
     calls = []
-    orig = render.render_mix
-    import lazy_mixtape_maker.engine as eng
-    monkeypatch.setattr(eng, "render_mix", lambda *a, **k: (calls.append(1), orig(*a, **k))[1])
-    monkeypatch.setattr(render, "render_mix", lambda *a, **k: (calls.append(1), orig(*a, **k))[1])
+    from lazy_mixtape_maker import render
+    orig = render.MixRun.__init__                                  # (what goes through the songs, whoever asks)
+    monkeypatch.setattr(render.MixRun, "__init__", lambda self, *a, **k: (calls.append(1), orig(self, *a, **k))[1])
     vs = VideoSettings(width=96, height=54, fps=6, preset="ultrafast")
-    res = export_both(s, tmp_path / "m.wav", tmp_path / "m.mp4", vs, ShaderLibrary())
-    assert (tmp_path / "m.wav").exists() and (tmp_path / "m.mp4").stat().st_size > 1000 and (tmp_path / "m.cue").exists()
-    assert len(calls) == 1 and res["video"].endswith("m.mp4")
+    for ext in (".wav", ".mp3"):
+        calls.clear()
+        res = export_both(s, tmp_path / f"m{ext}", tmp_path / "m.mp4", vs, ShaderLibrary())
+        assert (tmp_path / f"m{ext}").exists() and (tmp_path / "m.cue").exists()
+        assert (tmp_path / "m.mp4").stat().st_size > 1000 and res["video"].endswith("m.mp4")
+        assert len(calls) == 1
+        # and the video has the whole of it, as saved
+        mix, video = (audio_io.decode(tmp_path / f) for f in (f"m{ext}", "m.mp4"))
+        n = min(mix.shape[1], video.shape[1])
+        assert abs(mix.shape[1] - video.shape[1]) < 0.3 * audio_io.SR
+        assert np.abs(np.sqrt((mix[:, :n] ** 2).mean()) / np.sqrt((video[:, :n] ** 2).mean()) - 1) < 0.02
+    assert not [f for f in tmp_path.iterdir() if f.name.startswith(".") or ".part" in f.name]
 
 
 # ------------------------------------------------------------------------------------------- GUI

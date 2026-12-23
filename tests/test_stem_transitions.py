@@ -229,11 +229,13 @@ def test_gui_offers_stem_styles_and_splitting(tmp, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     os.environ.setdefault("LMM_AUDIO_BACKEND", "null")
     from PySide6.QtWidgets import QApplication, QMessageBox
-    app = QApplication.instance() or QApplication([])  # noqa: F841
+    app = QApplication.instance() or QApplication([])
     from lazy_mixtape_maker.gui import panels
     from test_oct30 import _mix_window
     w, _ = _mix_window(tmp)
     tab = w.findChild(panels.TransitionTab)
+    w.findChild(panels.Inspector).setCurrentWidget(tab)
+    app.processEvents()
     st = w.state
     st.select(0)
     for kind in planmod.STEM_TYPES:

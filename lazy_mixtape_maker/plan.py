@@ -12,7 +12,8 @@ import copy
 import math
 import random
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
@@ -42,6 +43,11 @@ def _uid() -> str:
 
 
 # ------------------------------------------------------------------- data model
+def _plain(o) -> dict:
+    d = o.__dict__
+    return {k: d[k] for k in o.__dataclass_fields__}
+
+
 @dataclass
 class Effect:
     type: str
@@ -114,7 +120,12 @@ class MixPlan:
     transitions: list[Transition] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        """As dataclasses.asdict (which takes ten times as long, and this is done on every edit)."""
+        return {"settings": {**_plain(self.settings), "avoid": list(self.settings.avoid or [])},
+                "master_bpm": self.master_bpm,
+                "tracks": [{**_plain(t), "effects": [{**_plain(e), "params": dict(e.params)} for e in t.effects]}
+                           for t in self.tracks],
+                "transitions": [_plain(t) for t in self.transitions]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "MixPlan":
@@ -248,14 +259,17 @@ def overlap_seconds(plan: MixPlan, tr: Transition | None) -> float:
 def track_curve(t: TrackPlan, ov_in: float, ov_out: float) -> RateCurve:
     """Speed profile of a track given how long (mix seconds) it overlaps its neighbours:
     held at the neighbour's tempo during the blend, gliding to its own pace in between."""
-    r_body = t.rate
-    r_in = t.rate_in or r_body
-    r_out = t.rate_out or r_body
+    return _curve(t.src_start, t.src_end, t.rate, t.rate_in or t.rate, t.rate_out or t.rate, ov_in, ov_out)
+
+
+@lru_cache(maxsize=4096)                 # (an edit changes a song or two; the others' curves are the same again)
+def _curve(src_start: float, src_end: float, r_body: float, r_in: float, r_out: float, ov_in: float,
+           ov_out: float) -> RateCurve:
     hold_in = ov_in * r_in if ov_in > 0 else 0.0
     hold_out = ov_out * r_out if ov_out > 0 else 0.0
     d = max(abs(r_in - r_body) if hold_in > 0 else 0.0, abs(r_out - r_body) if hold_out > 0 else 0.0)
     ramp = float(np.clip(d / 0.004, 8.0, 40.0))     # about 0.4 % speed change per second
-    return build_curve(t.src_start, t.src_end, r_in, r_body, r_out, hold_in, hold_out, ramp)
+    return build_curve(src_start, src_end, r_in, r_body, r_out, hold_in, hold_out, ramp)
 
 
 def _mix_len(t: TrackPlan) -> float:
@@ -659,9 +673,13 @@ class Slot:
 def timeline(plan: MixPlan, sr: int = SR) -> list[Slot]:
     n = len(plan.tracks)
     nominal = [_mix_len(t) for t in plan.tracks]
+    pairs = {}
+    for tr in plan.transitions:
+        pairs.setdefault((tr.from_uid, tr.to_uid), tr)
+    after = [pairs.get((a.uid, b.uid)) for a, b in zip(plan.tracks, plan.tracks[1:])] + [None]
     ov = []
     for i in range(n - 1):
-        tr = plan.transition_after(i)
+        tr = after[i]
         sec = overlap_seconds(plan, tr)
         ov.append(int(round(min(sec, 0.45 * nominal[i], 0.45 * nominal[i + 1]) * sr)) if sec > 0 else 0)
     slots: list[Slot] = []
@@ -671,8 +689,8 @@ def timeline(plan: MixPlan, sr: int = SR) -> list[Slot]:
         ov_out = ov[i] if i < n - 1 else 0
         curve = track_curve(t, ov_in / sr, ov_out / sr)
         length = max(int(0.1 * sr), int(round(curve.total * sr)))
-        tr_out = plan.transition_after(i)
-        tr_in = plan.transition_after(i - 1) if i > 0 else None
+        tr_out = after[i]
+        tr_in = after[i - 1] if i > 0 else None
         slots.append(Slot(t.uid, t.song_id, pos, length, ov_in, ov_out, tr_in, tr_out, curve))
         pos = pos + length - ov_out
     return slots

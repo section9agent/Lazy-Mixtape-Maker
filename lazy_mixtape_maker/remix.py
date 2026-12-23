@@ -74,6 +74,13 @@ def reacts_to_audio(shader) -> bool:
     """True when the shader's picture is driven by the music (its code samples an audio channel)."""
     if getattr(shader, "is_engine", False):
         return True                               # MilkDrop presets and the Jaguar VLM always react to the music
+    got = getattr(shader, "_reacts", None)        # (looked for once, until its code is changed)
+    if got is None or got[0] is not shader.source or got[1] is not shader.passes:
+        got = shader._reacts = (shader.source, shader.passes, _samples_audio(shader))
+    return got[2]
+
+
+def _samples_audio(shader) -> bool:
     if getattr(shader, "builtin", False) and not shader.passes:
         return bool(re.search(r"\biChannel0\b", shader.source))
     if not shader.passes:                         # plain shaders get the music on iChannel0

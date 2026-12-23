@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import builtins
+import copy
 import json
 
 from .visuals import data_dir
@@ -15,16 +16,30 @@ def _file():
     return data_dir() / "preferences.json"
 
 
-def load() -> dict:
+_read: dict = {}                 # the file as last read, and its time stamp then
+
+
+def _now() -> dict:
+    """What's in the file (read again only when it has changed: some settings are looked at many times a second)."""
+    f = _file()
     try:
-        d = json.loads(_file().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
+        s = f.stat()
+        stamp = (str(f), s.st_mtime_ns, s.st_size)
+        if _read.get("stamp") != stamp:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            _read.update(stamp=stamp, value=d if isinstance(d, dict) else {})
+        return _read["value"]
     except (OSError, ValueError):
+        _read.clear()
         return {}
 
 
+def load() -> dict:
+    return copy.deepcopy(_now())
+
+
 def get(key: str):
-    return load().get(key, _DEFAULTS.get(key))
+    return copy.deepcopy(_now().get(key, _DEFAULTS.get(key)))
 
 
 def set(key: str, value) -> None:  # noqa: A001
@@ -36,6 +51,7 @@ def set(key: str, value) -> None:  # noqa: A001
         f.write_text(json.dumps(d, indent=1), encoding="utf-8")
     except OSError:
         pass
+    _read.clear()
 
 
 _avoid_cache: dict = {}

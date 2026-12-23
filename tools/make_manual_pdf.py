@@ -1,7 +1,29 @@
 # Rebuilds USER-MANUAL.pdf from USER-MANUAL.md (needs: pip install markdown playwright; playwright install chromium). Run from the project folder.
 import markdown, re, sys
 from playwright.sync_api import sync_playwright
-src = open("USER-MANUAL.md", encoding="utf-8").read()
+
+
+def as_markdown_wants(src: str) -> str:
+    """GitHub is happy with a list right under a paragraph, and with sub-lists set in by two spaces. This converter
+    runs them all together, so it's given blank lines and four spaces."""
+    out, code = [], False
+    item = re.compile(r"\s*([-*]|\d+\.) ")
+    for line in src.split("\n"):
+        if line.startswith("```"):
+            code = not code
+        elif not code:
+            last = next((x for x in reversed(out) if x.strip()), "")
+            inside = item.match(line) or item.match(last) or last.startswith("    ")     # (a list it can belong to)
+            line = re.sub(r"^ {2,3}(?=\S)", "    " if inside else "", line)
+            before = out[-1] if out else ""
+            if item.match(line) and before.strip() and not item.match(before) or \
+                    before.startswith("    ") and line.strip() and not line.startswith(" ") and not item.match(before):
+                out.append("")
+        out.append(line)
+    return "\n".join(out)
+
+
+src = as_markdown_wants(open("USER-MANUAL.md", encoding="utf-8").read())
 body = markdown.markdown(src, extensions=["tables", "fenced_code", "toc", "sane_lists"])
 css = """
 @page { size: A4; margin: 18mm 16mm; }
@@ -17,6 +39,7 @@ pre { background: #f3f4f8; padding: 8pt; border-radius: 5px; overflow-wrap: anyw
 hr { border: 0; border-top: 1px solid #e3e6ee; margin: 14pt 0; }
 a { color: #1f5fbf; text-decoration: none; }
 li { margin: 2pt 0; }
+li > p { margin: 2pt 0; }
 tr, li { page-break-inside: avoid; }
 """
 html = f"<!doctype html><meta charset='utf-8'><style>{css}</style>{body}"

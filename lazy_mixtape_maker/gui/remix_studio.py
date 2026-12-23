@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QG
 from .. import remix as rmx
 from ..video import AudioTexture
 from ..visuals import Shader, ShaderError, ShaderLibrary
+from .lazy import on_screen
 from .workers import FrameWorker
 
 PREVIEW_W, PREVIEW_H = 400, 225
@@ -202,7 +203,7 @@ class RemixStudio(QDialog):
 
     # ------------------------------------------------------------------ the previews
     def _tick(self):
-        if not self.isVisible():
+        if not on_screen(self):
             return
         t = time.monotonic() - self._t0
         self._frame_no += 1

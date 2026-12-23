@@ -327,7 +327,7 @@ def compile_program(ctx, source: str, buffer: bool = False, common: str = "", in
     """Compile a pass. Drivers differ: if the plain way fails for a reason another way avoids (a driver that
     won't take the "core" profile word; Mesa and a shader that defines its own version of a built-in), that's
     tried too. The first error is the one reported."""
-    from . import glsl_compat
+    from . import glsl_compat, gpu
     errors = []
     full = (common + "\n" if common else "") + source
     shims = (False, True) if glsl_compat.overloads_builtins(full) else (False,)
@@ -336,7 +336,7 @@ def compile_program(ctx, source: str, buffer: bool = False, common: str = "", in
             try:
                 frag = wrap_fragment(source, buffer, common, inputs, kind, version, shim)
                 vert = VERTEX.replace("330 core", version, 1)
-                return ctx.program(vertex_shader=vert, fragment_shader=frag)
+                return gpu.of(ctx).program(vert, frag)
             except Exception as e:  # noqa: BLE001
                 msg = str(e).strip()
                 errors.append(msg)
@@ -661,11 +661,19 @@ class ShaderLibrary:
                         pass
         self._user: dict[str, Shader] = {}
         self._where: dict[str, Path] = {}
+        self._changes = 0
+        self._all: tuple | None = None
         _LIB_FOLDERS.add(self.folder)
         self.reload()
 
+    @property
+    def rev(self) -> tuple:
+        """Different whenever the library is (a visual added, changed, removed or brought back)."""
+        return (self._changes, frozenset(self.removed_builtins()), milkdrop.available(), jaguar.available())
+
     # -- reading
     def reload(self) -> None:
+        self._changes += 1
         self._user, self._where = {}, {}
         if self.folder.is_dir():
             # shaders/<id>.json, and shaders/<Shader name>/<id>.json for shaders that come with their own files
@@ -679,13 +687,14 @@ class ShaderLibrary:
 
     def all(self, include_removed: bool = False) -> list[Shader]:
         """Every visual: the built-in ones (less those you've removed) and yours."""
-        milk = list(milk_builtins().values()) if milkdrop.available() else []
-        vlm = list(vlm_builtins().values()) if jaguar.available() else []
-        built = list(BUILTIN.values()) + milk + vlm
-        if not include_removed:
-            gone = self.removed_builtins()
-            built = [s for s in built if s.id not in gone]
-        return built + sorted(self._user.values(), key=lambda s: s.added)
+        rev = self.rev
+        if self._all is None or self._all[0] != rev:
+            _n, gone, has_milk, has_vlm = rev
+            built = list(BUILTIN.values()) + (list(milk_builtins().values()) if has_milk else []) \
+                + (list(vlm_builtins().values()) if has_vlm else [])
+            mine = sorted(self._user.values(), key=lambda s: s.added)
+            self._all = (rev, [s for s in built if s.id not in gone] + mine, built + mine)
+        return list(self._all[2 if include_removed else 1])
 
     # -- built-in visuals you don't want: hidden from the library and never picked (mixes that use one keep it)
     @staticmethod
@@ -758,6 +767,7 @@ class ShaderLibrary:
             cur.unlink()
         self._where[sh.id] = target
         self._user[sh.id] = sh
+        self._changes += 1
 
     def _new_folder(self, sh: Shader) -> Path:
         name = (re.sub(r"[^A-Za-z0-9._ -]+", "", sh.name).strip(" .") or "Shader")[:60]
@@ -1187,6 +1197,7 @@ class ShaderLibrary:
             self.remove_builtins([sid])                  # (a built-in one is only hidden: it can come back)
             return
         self._user.pop(sid, None)
+        self._changes += 1
         f = self._where.pop(sid, None)
         if f is not None and f.exists():
             f.unlink()

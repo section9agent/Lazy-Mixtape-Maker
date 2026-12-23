@@ -18,6 +18,7 @@ from .. import audio_io, prefs, studio as st
 from ..video import MODE_LABELS, MODES, FrameComposer
 from ..visuals import ShaderLibrary, make_context, visual_label
 from . import theme
+from .lazy import on_screen
 from .panels import ThumbCache, fmt_time
 from .player import AudioPlayer
 from .shader_manager import ShaderManager
@@ -589,6 +590,21 @@ class StudioWindow(TaskMixin, QMainWindow):
             tb.addAction(a) if a else tb.addSeparator()
 
     # ------------------------------------------------------------- loading
+    _playbacks = 0
+
+    def _new_playback(self) -> Path:
+        self._playbacks += 1
+        return self.tmp / f"playback_{self._playbacks}.flac"
+
+    def _drop_old_playback(self):
+        """Only the copy that's playing is kept (an hour is 300 MB)."""
+        for f in self.tmp.glob("playback_*.flac"):
+            if str(f) != self.playback:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+
     def open_audio_dialog(self):
         if not self._maybe_save():
             return
@@ -605,7 +621,7 @@ class StudioWindow(TaskMixin, QMainWindow):
             QMessageBox.warning(self, APP, str(e))
             return
         self.player.pause()
-        playback = self.tmp / f"playback_{len(list(self.tmp.glob('playback_*')))}.flac"
+        playback = self._new_playback()
         cover = self.tmp / f"cover_{playback.stem}.jpg"
 
         def job(cb, cancel):
@@ -623,6 +639,7 @@ class StudioWindow(TaskMixin, QMainWindow):
             self.file, self.dirty, self.sel = None, False, proj.markers[0].uid
             self.timeline.set_data(self.peaks, proj.duration)
             self.player.load(self.playback, 0.0)
+            self._drop_old_playback()
             self.refresh(rebuild_lists=True)
             QTimer.singleShot(0, lambda: self.timeline.fit_to(self.scroll.viewport().width()))
             side = next((path.with_suffix(e) for e in (".cue", ".tracklist.txt") if path.with_suffix(e).exists()), None)
@@ -653,7 +670,7 @@ class StudioWindow(TaskMixin, QMainWindow):
                 return
         self.settings.setValue("last_proj_dir", str(Path(path).parent))
         self.player.pause()
-        playback = self.tmp / f"playback_{len(list(self.tmp.glob('playback_*')))}.flac"
+        playback = self._new_playback()
         cover = self.tmp / f"cover_{playback.stem}.jpg"
 
         def job(cb, cancel):
@@ -671,6 +688,7 @@ class StudioWindow(TaskMixin, QMainWindow):
             self.sel = proj.markers[0].uid if proj.markers else ""
             self.timeline.set_data(self.peaks, proj.duration)
             self.player.load(self.playback, 0.0)
+            self._drop_old_playback()
             self.refresh(rebuild_lists=True)
             QTimer.singleShot(0, lambda: self.timeline.fit_to(self.scroll.viewport().width()))
 
@@ -1145,7 +1163,7 @@ class StudioWindow(TaskMixin, QMainWindow):
             self.player.seek(0.0)
         t = self.timeline.playhead
         self.time.setText(f"{clock(t)} / {clock(self.project.duration)}")
-        if playing or self._preview_dirty or t != self._last_t:
+        if (playing or self._preview_dirty or t != self._last_t) and on_screen(self):
             self._submit_frame(t)
             self._last_t = t
             self._preview_dirty = False

@@ -7,16 +7,16 @@ make it longer. With an effect selected, the arrow keys nudge it (Shift: a whole
 from __future__ import annotations
 
 import colorsys
+import math
 
 import numpy as np
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from .. import plan as planmod
 from ..audio_io import SR
-from ..plan import timeline as build_timeline
 from .state import AppState
 
 RULER_H = 26
@@ -86,7 +86,10 @@ class TimelineWidget(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumHeight(RULER_H + TOP_PAD + 2 * LANE_H + LANE_GAP + FX_H + 12)
-        self._slots = None                 # the plan's timeline, worked out once per change (a big mix: 200+ songs)
+        self._laid = None                  # where every song is, worked out once per change (a big mix: 200+ songs)
+        self._fonts: dict = {}
+        self._widths: dict = {}            # text -> its width on a badge
+        self._waves: dict = {}             # song id -> (its waveform as saved, the same as an array)
         self._want_scroll = None           # where a zoom wants the view scrolled to
         state.changed.connect(self._refresh)
         state.selection.connect(self.update)
@@ -100,7 +103,6 @@ class TimelineWidget(QWidget):
         return (slots[-1].end / SR + 8.0) if slots else 60.0
 
     def _refresh(self):
-        self._slots = None
         self.setMinimumWidth(int(self.total_seconds() * self.pps) + 60)
         self.update()
 
@@ -152,20 +154,35 @@ class TimelineWidget(QWidget):
             x = int(t * self.pps + 20)
             self.update(x - 3, 0, 7, h)
         self.playhead = seconds
-        return
-        self.update()
 
     def _lane_y(self, i: int) -> float:
         return RULER_H + TOP_PAD + (i % 2) * (LANE_H + LANE_GAP)
 
     def _rects(self):
+        """-> (slots, each song's rectangle), worked out again only after a change or a zoom."""
         slots = self.slots()
-        out = []
-        for i, s in enumerate(slots):
-            x = s.start / SR * self.pps + 20
-            w = s.length / SR * self.pps
-            out.append(QRectF(x, self._lane_y(i), max(2.0, w), LANE_H))
-        return slots, out
+        if self._laid is None or self._laid[0] is not slots or self._laid[1] != self.pps:
+            rects = [QRectF(s.start / SR * self.pps + 20, self._lane_y(i), max(2.0, s.length / SR * self.pps), LANE_H)
+                     for i, s in enumerate(slots)]
+            reach = []                     # how far each song's effects stick out past it
+            for i, t in enumerate(self.state.plan.tracks[:len(slots)]):
+                fx = [self._fx_rect(i, e, slots[i], rects[i]) for e in t.effects]
+                reach.append((min([rects[i].left(), *(r.left() for r in fx)]),
+                              max([rects[i].right(), *(r.right() for r in fx)])))
+            self._laid = (slots, self.pps, rects, reach, {})
+        return slots, self._laid[2]
+
+    def _near(self, x0: float, x1: float) -> list[int]:
+        """The songs with anything to draw or to grab (badges included) between x0 and x1."""
+        self._rects()
+        return [i for i, (a, b) in enumerate(self._laid[3]) if a - 200 <= x1 and b + 200 >= x0]
+
+    def _font(self, size: int, bold: bool = False) -> QFont:
+        f = self._fonts.get((size, bold))
+        if f is None:
+            f = self._fonts[(size, bold)] = QFont(self.font().family(), size)
+            f.setBold(bold)
+        return f
 
     def _fx_rect(self, i: int, e, slot, rect: QRectF) -> QRectF:
         n = slot.length / SR
@@ -184,10 +201,12 @@ class TimelineWidget(QWidget):
 
     def _badge_rect(self, i: int, slot, rect: QRectF) -> QRectF:
         z = self._trans_zone(i, slot, rect)
-        f = QFont(self.font().family(), 8)
-        f.setBold(True)
-        from PySide6.QtGui import QFontMetrics
-        need = QFontMetrics(f).horizontalAdvance(self._badge_text(slot.trans_in)) + 22 if slot.trans_in else 96
+        need = 96
+        if slot.trans_in:
+            text = self._badge_text(slot.trans_in)
+            if text not in self._widths:
+                self._widths[text] = QFontMetrics(self._font(8, True)).horizontalAdvance(text) + 22
+            need = self._widths[text]
         w = max(z.width(), float(need))
         return QRectF(z.center().x() - w / 2, RULER_H + 3, w, BADGE_H - 2)
 
@@ -196,8 +215,8 @@ class TimelineWidget(QWidget):
         st = self.state
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor("#1b1d23"))
-        self._paint_ruler(p)
+        p.fillRect(ev.rect(), QColor("#1b1d23"))
+        self._paint_ruler(p, ev.rect())
         if not st.plan.tracks:
             p.setPen(QColor("#8b93a1"))
             p.setFont(QFont(self.font().family(), 11))
@@ -206,14 +225,10 @@ class TimelineWidget(QWidget):
             return
         slots, rects = self._rects()
         plan = st.plan
-        area = QRectF(ev.rect()).adjusted(-200, 0, 200, 0)          # only what's being redrawn (and its badges)
-        vis = [i for i, r in enumerate(rects) if r.right() >= area.left() and r.left() <= area.right()]
-        if vis:
-            lo, hi = max(0, vis[0] - 1), min(len(rects), vis[-1] + 2)
-        else:
-            lo = hi = 0
+        near = self._near(ev.rect().left(), ev.rect().right())      # only what's being redrawn
         # transitions: a tint behind the songs...
-        for i, s in list(enumerate(slots))[lo:hi]:
+        for i in near:
+            s = slots[i]
             if i and s.trans_in:
                 z = self._trans_zone(i, s, rects[i])
                 col = trans_color(s.trans_in.type)
@@ -221,12 +236,12 @@ class TimelineWidget(QWidget):
                     and (self._drag or {}).get("i") == i
                 if z.width() > 0:
                     p.fillRect(z, QColor(col.red(), col.green(), col.blue(), 70 if on else 42))
-        for i in range(lo, hi):
-            self._paint_track(p, i, plan.tracks[i], slots[i], rects[i])
+        for i in near:
+            self._paint_track(p, i, plan.tracks[i], slots[i], rects[i], ev.rect())
         # ...and their edges and badges on top, so they read over the waveforms
-        for i, s in list(enumerate(slots))[lo:hi]:
-            if i and s.trans_in:
-                self._paint_transition(p, i, s, rects[i])
+        for i in near:
+            if i and slots[i].trans_in:
+                self._paint_transition(p, i, slots[i], rects[i])
         # playhead
         x = self.playhead * self.pps + 20
         p.setPen(QPen(QColor("#ff5d73"), 2))
@@ -260,9 +275,7 @@ class TimelineWidget(QWidget):
         p.fillPath(path, fill)
         p.setPen(QPen(QColor("#ffffff") if sel else QColor(0, 0, 0, 140), 2 if sel else 1))
         p.drawPath(path)
-        f = QFont(self.font().family(), 8)
-        f.setBold(True)
-        p.setFont(f)
+        p.setFont(self._font(8, True))
         text = self._badge_text(tr)
         p.setPen(QColor("#101015") if on or sel else QColor("#f4f6fb"))
         p.drawText(br.adjusted(8, 0, -6, 0), Qt.AlignmentFlag.AlignCenter,
@@ -285,8 +298,10 @@ class TimelineWidget(QWidget):
         p.setPen(QColor("#ffffff"))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, self._readout)
 
-    def _paint_ruler(self, p: QPainter):
-        p.fillRect(0, 0, self.width(), RULER_H, QColor("#23262e"))
+    def _paint_ruler(self, p: QPainter, area):
+        if area.top() > RULER_H:
+            return
+        p.fillRect(area.left(), 0, area.width(), RULER_H, QColor("#23262e"))
         step = 5
         for cand in (1, 2, 5, 10, 15, 30, 60, 120, 300):
             if cand * self.pps >= 60:
@@ -294,17 +309,28 @@ class TimelineWidget(QWidget):
                 break
         else:
             step = 600
-        p.setFont(QFont(self.font().family(), 8))
-        t = 0
-        while t * self.pps + 20 < self.width():
+        p.setFont(self._font(8))
+        tick, ink = QColor("#4a4f5c"), QColor("#9aa3b2")
+        t = max(0, int((area.left() - 80) / self.pps) // step * step)     # (from the first label that reaches into view)
+        while t * self.pps + 20 <= area.right() + 1:
             x = t * self.pps + 20
-            p.setPen(QColor("#4a4f5c"))
+            p.setPen(tick)
             p.drawLine(QPointF(x, RULER_H - 8), QPointF(x, RULER_H))
-            p.setPen(QColor("#9aa3b2"))
+            p.setPen(ink)
             p.drawText(QPointF(x + 3, RULER_H - 11), f"{int(t // 60)}:{int(t % 60):02d}")
             t += step
 
-    def _paint_track(self, p: QPainter, i, t, slot, rect: QRectF):
+    def _section_marks(self, i, t, slot, an) -> list:
+        """[(seconds into the song's place in the mix, to, label)] of its sections (kept until something changes)."""
+        got = self._laid[4].get(i)
+        if got is None:
+            secs = [(max(s.start, t.src_start), min(s.end, t.src_end), s.label) for s in an.sections]
+            secs = [s for s in secs if s[1] > s[0]]
+            at = slot.curve.mix_time(np.array([x for s in secs for x in s[:2]], dtype=np.float64)) if secs else []
+            got = self._laid[4][i] = [(float(at[2 * k]), float(at[2 * k + 1]), s[2]) for k, s in enumerate(secs)]
+        return got
+
+    def _paint_track(self, p: QPainter, i, t, slot, rect: QRectF, area):
         st = self.state
         an = st.lib[t.song_id]
         sel = i == st.sel
@@ -314,41 +340,35 @@ class TimelineWidget(QWidget):
         p.save()
         p.setClipPath(path)
         # waveform (near-black, over the track colour)
-        self._paint_wave(p, an, t, slot, rect)
+        self._paint_wave(p, an, slot, rect, area)
         # section strip (intro / verse / chorus ...)
-        for sec in an.sections:
-            a = max(sec.start, t.src_start)
-            b = min(sec.end, t.src_end)
-            if b <= a:
+        for u0, u1, name in self._section_marks(i, t, slot, an):
+            x0 = rect.left() + u0 * self.pps
+            x1 = rect.left() + u1 * self.pps
+            if x1 < area.left() - 2 or x0 > area.right() + 2:
                 continue
-            x0 = rect.left() + float(slot.curve.mix_time(a)) * self.pps
-            x1 = rect.left() + float(slot.curve.mix_time(b)) * self.pps
-            col = QColor(SECTION_COLORS.get(sec.label, "#aaaaaa"))
+            col = QColor(SECTION_COLORS.get(name, "#aaaaaa"))
             band = QRectF(x0, rect.bottom() - SEC_H, x1 - x0, SEC_H)
             p.fillRect(band, col)
             p.setPen(QPen(QColor(10, 10, 14, 200), 1))
             p.drawLine(QPointF(x0, band.top()), QPointF(x0, band.bottom()))
             if x1 - x0 > 30:
                 p.setPen(QColor(10, 10, 14))
-                f = QFont(self.font().family(), 8)
-                f.setBold(True)
-                p.setFont(f)
+                p.setFont(self._font(8, True))
                 p.drawText(band.adjusted(4, 0, -2, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                           p.fontMetrics().elidedText(sec.label, Qt.TextElideMode.ElideRight, int(band.width() - 6)))
+                           p.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, int(band.width() - 6)))
         p.restore()
         p.setBrush(Qt.BrushStyle.NoBrush)     # the previous track's effect boxes leave a brush behind; it filled over the waveform
         p.setPen(QPen(QColor("#ffffff") if sel else QColor(0, 0, 0, 90), 2 if sel else 1))
         p.drawPath(path)
         # labels (white with a dark shadow so they read over the waveform)
-        f = QFont(self.font().family(), 9)
-        f.setBold(True)
-        p.setFont(f)
+        p.setFont(self._font(9, True))
         label = f"{'🔒 ' if t.locked else ''}{i + 1}. {an.title}"
         lab = p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, int(rect.width() - 16))
         for dx, col in ((1, QColor(0, 0, 0, 200)), (0, QColor("#ffffff"))):
             p.setPen(col)
             p.drawText(rect.adjusted(8 + dx, 5 + dx, -8, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, lab)
-        p.setFont(QFont(self.font().family(), 8))
+        p.setFont(self._font(8))
         sub = f"{an.artist + '  ·  ' if an.artist else ''}{an.camelot}  ·  {(t.bpm or self.state.plan.master_bpm):.0f} BPM"
         if t.no_vocals:
             sub += "  ·  no vocals"
@@ -389,9 +409,7 @@ class TimelineWidget(QWidget):
                 gx = fr.right() - 4
                 p.drawLine(QPointF(gx, fr.top() + 5), QPointF(gx, fr.bottom() - 5))
                 p.drawLine(QPointF(gx - 3, fr.top() + 5), QPointF(gx - 3, fr.bottom() - 5))
-            f = QFont(self.font().family(), 8)
-            f.setBold(True)
-            p.setFont(f)
+            p.setFont(self._font(8, True))
             p.setPen(QColor("#b9bec8") if muted else QColor("#101015"))
             name = e.type + (" (off)" if muted else "")
             label = name if p.fontMetrics().horizontalAdvance(name) < fr.width() - 14 else FX_SHORT.get(e.type, e.type[:3].upper())
@@ -399,40 +417,38 @@ class TimelineWidget(QWidget):
                 label = label[:1].upper()
             p.drawText(fr.adjusted(2, 0, -5 if fr.width() >= 36 else -1, 0), Qt.AlignmentFlag.AlignCenter, label)
 
-    def _paint_wave(self, p: QPainter, an, t, slot, rect: QRectF):
-        clip = p.clipBoundingRect()
-        x0 = max(rect.left(), clip.left() - 2)
-        x1 = min(rect.right(), clip.right() + 2)
+    def _paint_wave(self, p: QPainter, an, slot, rect: QRectF, area):
+        """The song's waveform between the edges of `area`, as a picture made one column per screen pixel."""
+        x0 = max(math.floor(rect.left()), area.left() - 2)
+        x1 = min(math.ceil(rect.right()), area.right() + 3)
         if x1 <= x0:
             return
         top, bot = rect.top() + 3, rect.bottom() - SEC_H - 2
-        mid, half = (top + bot) / 2, (bot - top) / 2
-        xs = np.arange(int(x0), int(x1) + 1, dtype=np.float64)
-        u0 = (xs - rect.left()) / self.pps
-        wave = an.wave
-        step = an.wave_step or 0.1
-        if wave:
-            w = np.asarray(wave, dtype=np.float64) / 100.0
-            amp = np.zeros(len(xs))
+        half = (bot - top) / 2
+        dense = max(1.0, self.devicePixelRatioF())          # (more than one screen pixel to a unit on a sharp screen)
+        cols, rows = int(math.ceil((x1 - x0) * dense)), int(math.ceil((bot - top) * dense))
+        u0 = ((np.arange(cols) + 0.5) / dense + x0 - rect.left()) / self.pps
+        if an.wave:
+            got = self._waves.get(an.id)
+            if got is None or got[0] is not an.wave:
+                got = self._waves[an.id] = (an.wave, np.asarray(an.wave, dtype=np.float32) / 100.0)
+            w, step = got[1], an.wave_step or 0.1
+            amp = np.zeros(cols, np.float32)
             for k in range(3):                  # a few samples per pixel so peaks survive zooming out
-                src = slot.curve.src_time(u0 + k / (3.0 * self.pps))
-                idx = np.clip((src / step).astype(int), 0, len(w) - 1)
-                amp = np.maximum(amp, w[idx])
+                src = slot.curve.src_time(u0 + (k - 1) / (3.0 * self.pps * dense))
+                amp = np.maximum(amp, w[np.clip((src / step).astype(int), 0, len(w) - 1)])
         elif an.bar_energy:
-            be = np.asarray(an.bar_energy, dtype=np.float64)
-            src = slot.curve.src_time(u0)
-            idx = np.clip(((src - an.bar_energy_origin) / an.bar_length).astype(int), 0, len(be) - 1)
+            be = np.asarray(an.bar_energy, dtype=np.float32)
+            idx = np.clip(((slot.curve.src_time(u0) - an.bar_energy_origin) / an.bar_length).astype(int), 0, len(be) - 1)
             amp = 0.15 + 0.6 * be[idx]
         else:
             return
-        poly = QPainterPath()
-        poly.moveTo(xs[0], mid)
-        for x, a in zip(xs, amp):
-            poly.lineTo(x, mid - a * half)
-        for x, a in zip(xs[::-1], amp[::-1]):
-            poly.lineTo(x, mid + a * half)
-        poly.closeSubpath()
-        p.fillPath(poly, QColor(8, 8, 12, 204))
+        away = np.abs(np.arange(rows, dtype=np.float32) + 0.5 - rows / 2)       # each row's distance from the middle
+        ink = np.clip(amp[None, :] * (half * dense) - away[:, None] + 0.5, 0.0, 1.0)      # (soft at the edge)
+        pic = np.zeros((rows, (cols + 3) // 4 * 4), np.uint8)                   # (a QImage's rows are multiples of 4)
+        pic[:, :cols] = ink * 200
+        img = QImage(pic.data, cols, rows, pic.shape[1], QImage.Format.Format_Alpha8)
+        p.drawImage(QRectF(x0, top, cols / dense, rows / dense), img)
 
     # --------------------------------------------------------------- interaction
     def _hit(self, pos):
@@ -440,15 +456,16 @@ class TimelineWidget(QWidget):
         into song i | ('edge', i) right edge | ('edge_l', i) left edge | ('track', i) | None"""
         slots, rects = self._rects()
         plan = self.state.plan
-        for i in reversed(range(len(rects))):
+        near = self._near(pos.x(), pos.x())
+        for i in reversed(near):
             for e in reversed(plan.tracks[i].effects):
                 fr = self._fx_rect(i, e, slots[i], rects[i])
                 if fr.adjusted(-FX_GRAB, -FX_GRAB, FX_GRAB, FX_GRAB).contains(pos):
                     if fr.width() >= 36 and pos.x() > fr.right() - FX_RESIZE:
                         return ("fx_len", i, e)
                     return ("fx", i, e)
-        for i in range(1, len(rects)):
-            if slots[i].trans_in is None:
+        for i in near:
+            if i == 0 or slots[i].trans_in is None:
                 continue
             if self._badge_rect(i, slots[i], rects[i]).adjusted(-2, -2, 2, 2).contains(pos):
                 return ("trans", i)
@@ -456,7 +473,7 @@ class TimelineWidget(QWidget):
             gap_top = self._lane_y(0) + LANE_H                       # its left edge, in the gap between the lanes
             if abs(pos.x() - z.left()) <= 5 and gap_top <= pos.y() <= gap_top + LANE_GAP:
                 return ("trans", i)
-        for i in reversed(range(len(rects))):
+        for i in reversed(near):
             r = rects[i]
             if r.contains(pos):
                 if pos.x() > r.right() - EDGE:

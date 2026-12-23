@@ -14,6 +14,7 @@ from .. import milkdrop
 from ..video import AudioTexture
 from ..visuals import Shader, ShaderError, ShaderLibrary
 from .fit import FitImage
+from .lazy import on_screen
 from .workers import FrameWorker
 
 ALL = "__all__"
@@ -186,7 +187,7 @@ class MilkBrowser(QDialog):
 
     def _tick(self):
         sh = getattr(self, "_sh", None)
-        if sh is None or self.worker is None:
+        if sh is None or self.worker is None or not on_screen(self):
             return
         t = time.monotonic() - self._t0
         self._k += 1

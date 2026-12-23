@@ -268,7 +268,7 @@ def vocal_bars(an: SongAnalysis, song_id: str) -> np.ndarray:
     from . import stems
     sr = 11025
     try:
-        y = stems.load(song_id, "vocals", sr=sr).mean(axis=1)
+        y = stems.load(song_id, "vocals", sr=sr, mono=True)
     except Exception:  # noqa: BLE001
         return np.zeros(0)
     j0 = an.bar_index_at_or_after(0.0)
@@ -432,50 +432,45 @@ def stem_waves(song_id: str) -> dict:
 
 # --------------------------------------------------------------- rendering
 class Renderer:
-    """Renders mashups, keeping each song's stems ready at the current speed and pitch so that moving clips
-    around and playing again is quick."""
+    """Renders mashups, keeping the stems in use ready at the current speed and pitch, so that moving clips around
+    and playing again is quick."""
 
     def __init__(self):
-        self._ready: dict[tuple, dict] = {}
+        self._ready: dict[tuple, dict] = {}        # (song, speed, pitch) -> {stem: audio}: one version of each song
+        self._leveled: dict[str, tuple] = {}       # song -> (that, how it was leveled, its vocals leveled)
 
-    def prepare(self, m: Mashup, lib: dict, paths: dict, i: int, progress=None) -> dict:
-        """Song i's four stems at the mashup's speed and pitch (cached)."""
+    def prepare(self, m: Mashup, lib: dict, paths: dict, i: int, progress=None, wanted=STEMS) -> dict:
+        """Song i's stems (the `wanted` ones, and any that were wanted before) at the mashup's speed and pitch."""
         from . import stems
-        from .render import render_track_audio
+        from .render import render_stems
         from .tempo import RateCurve
 
         sid = m.songs[i].song_id
         r, p = rate(m, lib, i), pitch(m, lib, i)
-        lev = (m.vocal_level, round(m.vocal_lufs, 2)) if m.vocal_level != "off" else ("off",)
-        key = (sid, round(r, 6), p, lev)
-        if key in self._ready:
-            return self._ready[key]
-        same = [k for k in self._ready if k[:3] == key[:3]]
-        if same:                                     # only the vocal leveling changed: redo just the vocals
-            st = dict(self._ready.pop(same[0]))
-            st["vocals"] = self._level(m, st.get("_raw_vocals", st.get("vocals")))
-            if "_raw_vocals" not in st and "vocals" in st:
-                st["_raw_vocals"] = st["vocals"]
-            self._ready[key] = st
-            return st
         files = stems.cached(sid)
         if not files:
             raise MashupError(f"{lib[sid].title or 'This song'} hasn't been split into stems yet.")
-        an = lib[sid]
-        for k in [k for k in self._ready if k[0] == sid]:           # keep one version per song in memory (plus raw vocals)
+        an, key = lib[sid], (sid, round(r, 6), p)
+        for k in [k for k in self._ready if k[0] == sid and k != key]:
             del self._ready[k]
-        if progress:
-            progress(f"Getting {an.title or 'the song'} ready…", 0.0)
+        got = self._ready.setdefault(key, {})
+        todo = {s: files[s] for s in STEMS if s in wanted and s in files and s not in got}
+        if todo:
+            if progress:
+                progress(f"Getting {an.title or 'the song'} ready…", 0.0)
 
-        class T:                                                   # the parts of a TrackPlan the renderer reads
-            src_start, src_end, pitch = 0.0, float(an.duration), p
-        _, st = render_track_audio(paths[sid], T, RateCurve([0.0, an.duration], [r, r]), an,
-                                   stems={s: files[s] for s in STEMS if s in files}, lag=stems.lag(sid, paths[sid]))
-        if "vocals" in st:
-            st["_raw_vocals"] = st["vocals"]
-            st["vocals"] = self._level(m, st["vocals"])
-        self._ready[key] = st
-        return st
+            class T:                                               # the parts of a TrackPlan the renderer reads
+                src_start, src_end, pitch = 0.0, float(an.duration), p
+            got.update(render_stems(paths[sid], T, RateCurve([0.0, an.duration], [r, r]), todo, an,
+                                    lag=stems.lag(sid, paths[sid])))
+        if m.vocal_level == "off" or "vocals" not in got:
+            self._leveled.pop(sid, None)
+            return got
+        how = (key, m.vocal_level, round(m.vocal_lufs, 2))
+        if self._leveled.get(sid, (None,))[0] != how:
+            self._leveled.pop(sid, None)
+            self._leveled[sid] = (how, self._level(m, got["vocals"]))
+        return {**got, "vocals": self._leveled[sid][1]}
 
     @staticmethod
     def _level(m: Mashup, vocals):
@@ -496,35 +491,37 @@ class Renderer:
         used = sorted({c.song for c in live})
         ready = {}
         for k, i in enumerate(used):
-            ready[i] = self.prepare(m, lib, paths, i, progress=lambda msg, f, k=k: say(msg, (k + f) / max(1, len(used)) * 0.9))
+            ready[i] = self.prepare(m, lib, paths, i, wanted={c.stem for c in live if c.song == i},
+                                    progress=lambda msg, f, k=k: say(msg, (k + f) / max(1, len(used)) * 0.9))
         say("Mixing…", 0.92)
         for c in live:
-            audio = ready[c.song].get(c.stem)       # (never the "_raw_vocals" kept for re-leveling)
+            audio = ready[c.song].get(c.stem)
             if audio is None:
                 continue
             r = rate(m, lib, c.song)
             a = int(round(c.src_start / r * SR))
             L = int(round((c.src_end - c.src_start) / r * SR))
-            lead = max(0, -a)                                         # a clip may start before the song does
-            seg = audio[:, max(0, a):a + L].astype(np.float32, copy=True)
-            seg = np.pad(seg, ((0, 0), (lead, max(0, L - lead - seg.shape[1]))))[:, :L]
             lvl = 0.0 if (c.stem == "vocals" and m.vocal_level != "off") else song_gain_db(m, lib, c.song)
-            env = np.full(L, 10 ** ((c.gain_db + lvl) / 20), np.float32)      # (leveled vocals are set already)
+            g = 10 ** ((c.gain_db + lvl) / 20)                         # (leveled vocals are set already)
             fi, fo = min(L, int(c.fade_in * SR)), min(L, int(c.fade_out * SR))
-            if fi > 0:
-                env[:fi] *= np.sin(np.linspace(0, math.pi / 2, fi)) ** 2
-            if fo > 0:
-                env[L - fo:] *= np.cos(np.linspace(0, math.pi / 2, fo)) ** 2
             edge = min(L // 2, int(0.003 * SR))                       # no clicks at a clip's ends
-            if edge > 0:
-                env[:edge] *= np.linspace(0, 1, edge)
-                env[L - edge:] *= np.linspace(1, 0, edge)
-            seg *= env
             pos = int(round((c.start - start) * SR))
-            lo, hi = max(0, pos), min(n, pos + L)
-            if hi > lo:
-                out[:, lo:hi] += seg[:, lo - pos:hi - pos]
-        peak = float(np.max(np.abs(out))) if out.size else 0.0
+            lo = max(0, pos, pos - a)                                 # (a clip may start before the song does)
+            hi = min(n, pos + L, pos - a + audio.shape[1])
+            for p in range(lo, hi, 1 << 18):                          # a few seconds at a time
+                q = min(hi, p + (1 << 18))
+                k = np.arange(p - pos, q - pos, dtype=np.float64)     # samples into the clip
+                env = np.full(q - p, g, np.float32)
+                if p - pos < fi:
+                    env *= np.sin(np.minimum(k / max(1, fi - 1), 1.0) * (math.pi / 2)) ** 2
+                if q - pos > L - fo:
+                    env *= np.cos(np.clip((k - (L - fo)) / max(1, fo - 1), 0.0, 1.0) * (math.pi / 2)) ** 2
+                if edge > 1 and p - pos < edge:
+                    env *= np.minimum(k / (edge - 1), 1.0)
+                if edge > 1 and q - pos > L - edge:
+                    env *= np.clip((L - 1 - k) / (edge - 1), 0.0, 1.0)
+                out[:, p:q] += audio[:, p - pos + a:q - pos + a] * env
+        peak = max(float(out.max()), -float(out.min())) if out.size else 0.0
         if peak > 0.97:                                               # stacked stems can clip: bring it down
             out *= 0.97 / peak
         say("Done", 1.0)

@@ -1,8 +1,8 @@
 """Side panels: track / transition / effects / visual inspector, cue sheet, visuals library."""
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
                                QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QFileDialog, QRadioButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
@@ -14,6 +14,7 @@ from pathlib import Path
 from ..audio_io import SR, is_video_file
 from ..video import MODE_LABELS, MODES, resolve_assignments
 from .fit import FitTabs
+from .lazy import VisualItem, WhenSeen, on_screen
 from ..visuals import VISUAL_SOURCES, visual_label
 from .state import AppState
 from .workers import ThumbWorker
@@ -68,11 +69,15 @@ def _spin(lo, hi, step, decimals=1, suffix=""):
 
 
 class ThumbCache(QObject):
+    """The visuals' pictures: made (or read from the disk) on a thread as they're asked for, the last KEEP kept."""
     updated = Signal(str)
+    KEEP = 160
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.pix: dict[str, QPixmap] = {}
+        self._icons: dict[str, QIcon] = {}
+        self._blank: QIcon | None = None
         self.pending: set[str] = set()
         self.worker = ThumbWorker(self)
         self.worker.ready.connect(self._ready)
@@ -84,13 +89,35 @@ class ThumbCache(QObject):
         self.error = msg
 
     def _ready(self, sid, img):
+        self._icons.pop(sid, None)
+        self.pix.pop(sid, None)
         self.pix[sid] = QPixmap.fromImage(img)
+        while len(self.pix) > self.KEEP:
+            old = next(iter(self.pix))
+            del self.pix[old]
+            self._icons.pop(old, None)
         self.pending.discard(sid)
         self.updated.emit(sid)
 
+    def icon(self, shader) -> QIcon:
+        """Its picture for a list: a dark stand-in until it's ready (`updated` says when)."""
+        pm = self.get(shader)
+        if pm is None:
+            if self._blank is None:
+                b = QPixmap(256, 144)
+                b.fill(QColor("#14161c"))
+                self._blank = QIcon(b)
+            return self._blank
+        got = self._icons.get(shader.id)
+        if got is None:
+            got = self._icons[shader.id] = QIcon(pm)
+        return got
+
     def get(self, shader) -> QPixmap | None:
-        if shader.id in self.pix:
-            return self.pix[shader.id]
+        pm = self.pix.pop(shader.id, None)
+        if pm is not None:
+            self.pix[shader.id] = pm                    # (the last used goes last: the others are dropped first)
+            return pm
         if shader.id not in self.pending and not self.error:
             self.pending.add(shader.id)
             self.worker.request(shader)
@@ -98,6 +125,7 @@ class ThumbCache(QObject):
 
     def forget(self, sid):
         self.pix.pop(sid, None)
+        self._icons.pop(sid, None)
 
     def shutdown(self):
         self.worker.stop()
@@ -124,13 +152,13 @@ class Inspector(FitTabs):
             self.setCurrentWidget(self.fx_tab)
 
 
-class _Tab(QWidget):
+class _Tab(WhenSeen, QWidget):
     def __init__(self, state: AppState):
         super().__init__()
         self.state = state
         self._busy = False
-        state.changed.connect(self.refresh)
-        state.selection.connect(self.refresh)
+        state.changed.connect(self.touch)
+        state.selection.connect(self.touch)
 
     def idx(self) -> int:
         return self.state.sel
@@ -645,6 +673,7 @@ class TrackVisualTab(_Tab):
         live.addWidget(self.b_live)
         live.addStretch(1)
         lay.addLayout(live)
+        self._shown = None                            # the visual whose picture is (or will be) in the frame
         self._worker = None                           # draws the live preview / a clip's still, on its own thread
         self._live_t0 = 0.0
         self._live_k = 0
@@ -661,9 +690,14 @@ class TrackVisualTab(_Tab):
         lay.addStretch(1)
         self.combo.currentIndexChanged.connect(self._choose)
         self.b_clip.clicked.connect(self._choose_clip)
-        thumbs.updated.connect(lambda _s: self.refresh())
-        state.library_changed.connect(self.refresh)
+        thumbs.updated.connect(self._thumb)
+        state.library_changed.connect(self.touch)
+        self._listed = None                           # what the list of visuals was made from
         self._refresh()
+
+    def _thumb(self, sid):
+        if sid == self._shown and self.seen():        # (only the one this tab is waiting for)
+            self.refresh()
 
     def _resolved(self):
         st = self.state
@@ -674,24 +708,34 @@ class TrackVisualTab(_Tab):
 
     def _refresh(self):
         t = self.state.selected_track()
+        self._shown = None
         self.combo.setEnabled(t is not None)
-        self.combo.blockSignals(True)
-        self.combo.clear()
         path = self.state.paths.get(t.song_id) if t is not None else None
         remembered = self.state.video.clips.get(t.uid) if t is not None else None
         cur = self._resolved()[self.idx()] if t is not None and self.idx() < len(self._resolved()) else ""
         if str(cur).startswith("@clip:"):
             remembered = cur[6:]
         pick = self.state.shaders.get(cur) if cur else None
-        self.combo.addItem("✦ Let the app choose" + (f" (now: {pick.name})" if pick is not None and t is not None
-                                                     and t.uid not in self.state.video.assignments
-                                                     and not (path and is_video_file(path)) else ""), "@auto")
+        items = [("✦ Let the app choose" + (f" (now: {pick.name})" if pick is not None and t is not None
+                                            and t.uid not in self.state.video.assignments
+                                            and not (path and is_video_file(path)) else ""), "@auto")]
         if remembered:
-            self.combo.addItem("▶ Video clip: " + Path(remembered).name, "@clip:" + remembered)
+            items.append(("▶ Video clip: " + Path(remembered).name, "@clip:" + remembered))
         if path and is_video_file(path):
-            self.combo.addItem("▶ This song's own video", "@video")
-        for sh in self.state.shaders.all():
-            self.combo.addItem(visual_label(sh), sh.id)
+            items.append(("▶ This song's own video", "@video"))
+        rest = [(visual_label(sh), sh.id) for sh in self.state.shaders.all()]
+        self.combo.blockSignals(True)
+        if self._listed != rest:                       # (hundreds of visuals: only when they've changed)
+            self.combo.clear()
+            for label, sid in rest:
+                self.combo.addItem(label, sid)
+            self._listed, self._firsts = rest, 0
+        for _ in range(self._firsts):                  # the few entries above them are about this song
+            self.combo.removeItem(0)
+        for i, (label, key) in enumerate(items):
+            self.combo.insertItem(i, label, key)
+        self._firsts = len(items)
+        self.combo.setCurrentIndex(0)
         self.combo.blockSignals(False)
         if t is None:
             self.head.setText("Select a song to choose its visual")
@@ -725,6 +769,7 @@ class TrackVisualTab(_Tab):
         elif sh and self.b_live.isChecked():
             pass                                       # (the live preview is showing it)
         elif sh:
+            self._shown = sh.id
             pm = self.thumbs.get(sh)
             if pm:
                 self.pic.setPixmap(pm)
@@ -843,7 +888,7 @@ class TrackVisualTab(_Tab):
     def _live_tick(self):
         import time
         target = self._target()
-        if target is None or not self.isVisible():
+        if target is None or not on_screen(self):
             return
         self._live_k += 1
         self._worker.submit(self._job(target, time.monotonic() - self._live_t0, self._live_k, self._clock(),
@@ -918,7 +963,7 @@ class TrackVisualTab(_Tab):
 
 
 # =================================================================== cue sheet
-class CuePanel(QWidget):
+class CuePanel(WhenSeen, QWidget):
     export_clicked = Signal()
 
     def __init__(self, state: AppState):
@@ -946,27 +991,39 @@ class CuePanel(QWidget):
         self.btn.clicked.connect(self.export_clicked)
         self.copy.clicked.connect(self._copy)
         self.table.cellClicked.connect(lambda r, c: state.select(r))
-        state.changed.connect(self.refresh)
+        state.changed.connect(self.touch)
         state.selection.connect(self._sel)
         self.refresh()
 
     def refresh(self):
         rows = cuemod.tracklist(self.state.plan, self.state.lib) if self.state.plan.tracks else []
+        self._stale = False
         self.table.setRowCount(len(rows))
         for r, d in enumerate(rows):
             vals = [fmt_time(d["cue"]), d["artist"], d["title"], f"{d['bpm']:g}", d["key"],
                     TRANSITION_LABELS.get(d["transition_in"], "start of the mix" if r == 0 else "")]
             for c, v in enumerate(vals):
-                self.table.setItem(r, c, QTableWidgetItem(v))
+                it = self.table.item(r, c)
+                if it is None:
+                    self.table.setItem(r, c, QTableWidgetItem(v))
+                elif it.text() != v:
+                    it.setText(v)
         self._sel()
 
     def _sel(self):
         if 0 <= self.state.sel < self.table.rowCount():
             self.table.selectRow(self.state.sel)
+            self.table.scrollTo(self.table.model().index(self.state.sel, 0))
+
+    def showEvent(self, e):                                    # noqa: N802
+        super().showEvent(e)
+        QTimer.singleShot(0, self._sel)                        # (once the table knows how big it is)
 
     def _copy(self):
         from PySide6.QtWidgets import QApplication
 
+        if self._stale:
+            self.refresh()
         lines = []
         for r in range(self.table.rowCount()):
             who = self.table.item(r, 1).text()
@@ -975,7 +1032,7 @@ class CuePanel(QWidget):
 
 
 # ================================================================ visuals library
-class VisualsPanel(QWidget):
+class VisualsPanel(WhenSeen, QWidget):
     add_clicked = Signal()
     add_milk_clicked = Signal()
 
@@ -1065,38 +1122,44 @@ class VisualsPanel(QWidget):
         self.vfit.activated.connect(lambda _: None if self._busy else state.edit_video(
             lambda v: setattr(v, "video_fit", self.vfit.currentData())))
         thumbs.updated.connect(self._thumb)
-        state.changed.connect(self.refresh)
-        state.library_changed.connect(self.rebuild)
+        state.changed.connect(self.touch)
+        state.library_changed.connect(self._library_changed)
+        self._old_list = False                         # the library changed while this was out of sight
         self.rebuild()
 
+    def _library_changed(self):
+        if self.seen():
+            self.rebuild()
+        else:
+            self._old_list = self._stale = True
+
     def rebuild(self):
-        self._busy = True
+        self._busy, self._old_list = True, False
         self.list.clear()
         self.single.clear()
+        self._items = {}
         for sh in self.state.shaders.all():
-            it = QListWidgetItem(visual_label(sh) + (" ⚠" if sh.warnings else ""), self.list)
-            it.setData(Qt.ItemDataRole.UserRole, sh.id)
+            it = self._items[sh.id] = VisualItem(sh, self.thumbs, visual_label(sh) + (" ⚠" if sh.warnings else ""),
+                                                 QSize(172, 120))
+            self.list.addItem(it)
             tip = [f"{sh.name}" + (f" by {sh.author}" if sh.author else "")]
             tip += sh.warnings
             if sh.url:
                 tip.append(sh.url)
             it.setToolTip("\n".join(tip))
-            pm = self.thumbs.get(sh)
-            if pm:
-                it.setIcon(QIcon(pm))
             self.single.addItem(visual_label(sh), sh.id)
         self._busy = False
         self.refresh()
 
     def _thumb(self, sid):
-        for r in range(self.list.count()):
-            it = self.list.item(r)
-            if it.data(Qt.ItemDataRole.UserRole) == sid:
-                pm = self.thumbs.pix.get(sid)
-                if pm:
-                    it.setIcon(QIcon(pm))
+        it = self._items.get(sid)
+        if it is not None and self.isVisible():
+            self.list.update(self.list.indexFromItem(it))
 
     def refresh(self):
+        if self._old_list:
+            return self.rebuild()
+        self._stale = False
         v = self.state.video
         self._busy = True
         self.radios[v.mode].setChecked(True)

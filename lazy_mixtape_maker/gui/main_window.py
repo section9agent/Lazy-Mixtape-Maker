@@ -1,9 +1,11 @@
 """The Lazy Mixtape Maker window."""
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
@@ -12,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout
                                QMainWindow, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSplitter,
                                QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from .. import __version__, audio_io, cue as cuemod, plan as planmod, prefs, updater
+from .. import __version__, audio_io, cue as cuemod, dsp, plan as planmod, prefs, updater
 from ..audio_io import SR
 from .. import songinfo
 from ..playlist import expand_inputs
@@ -90,6 +92,8 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         from ..live import ChunkCache
         self.live_cache = ChunkCache()     # mix pieces already rendered for playback (by what's heard in them)
         self._snap = None                  # (audio rev, live.Snapshot)
+        self._row_icons: dict = {}         # the coloured squares in the song list
+        self._play_shown = None            # what the Play button looks like now
         self._player = None
         self._pv = None                    # what's playing: {"scope", "t0", "t1", "rev"}
         self.setAcceptDrops(True)
@@ -1078,22 +1082,35 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
     def _on_changed(self):
         st = self.state
         self.list.blockSignals(True)
-        self.list.clear()
         slots = st.slots()
+        rows = []
         for i, t in enumerate(st.plan.tracks):
             an = st.lib[t.song_id]
             start = slots[i].start / SR
-            it = QListWidgetItem(f"{i + 1}.  {an.title}\n      {an.artist + '  ·  ' if an.artist else ''}"
-                                 f"{an.camelot}  ·  {an.bpm:.0f} BPM  ·  at {fmt_time(start)}"
-                                 + ("  ·  no vocals" if t.no_vocals else "")
-                                 + ("  ·  🔒 locked" if t.locked else "")
-                                 + ("" if t.song_id in st.paths else "   — FILE NOT FOUND"))
-            pm = QPixmap(12, 12)
-            pm.fill(track_color(i, False))
-            it.setIcon(QIcon(pm))
-            self.list.addItem(it)
+            rows.append(f"{i + 1}.  {an.title}\n      {an.artist + '  ·  ' if an.artist else ''}"
+                        f"{an.camelot}  ·  {an.bpm:.0f} BPM  ·  at {fmt_time(start)}"
+                        + ("  ·  no vocals" if t.no_vocals else "")
+                        + ("  ·  🔒 locked" if t.locked else "")
+                        + ("" if t.song_id in st.paths else "   — FILE NOT FOUND"))
+        while self.list.count() > len(rows):               # (only what changed: a big mix has hundreds of rows)
+            self.list.takeItem(self.list.count() - 1)
+        for i, text in enumerate(rows):
+            it = self.list.item(i)
+            if it is None:
+                it = QListWidgetItem(self._row_icon(i), text)
+                it.setData(Qt.ItemDataRole.UserRole, i)
+                self.list.addItem(it)
+                continue
+            if it.data(Qt.ItemDataRole.UserRole) != i:     # (dragging moved it: its colour goes by its place)
+                it.setIcon(self._row_icon(i))
+                it.setData(Qt.ItemDataRole.UserRole, i)
+            if it.text() != text:
+                it.setText(text)
         if 0 <= st.sel < self.list.count():
-            self.list.setCurrentRow(st.sel)
+            if self.list.currentRow() != st.sel:
+                self.list.setCurrentRow(st.sel)
+        else:
+            self.list.setCurrentRow(-1)
         self.list.blockSignals(False)
         total = slots[-1].end / SR if slots else 0
         bpms = [t.bpm for t in st.plan.tracks if t.bpm]
@@ -1102,6 +1119,14 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         n = len(st.plan.tracks)
         self.info.setText(f"{n} song{'s' if n != 1 else ''}  ·  mix length {fmt_hms(total)}  ·  {tempo}   ")
         self._update_actions()
+
+    def _row_icon(self, i: int) -> QIcon:
+        got = self._row_icons.get(i)
+        if got is None:
+            pm = QPixmap(12, 12)
+            pm.fill(track_color(i, False))
+            got = self._row_icons[i] = QIcon(pm)
+        return got
 
     def _on_selection(self):
         self.list.blockSignals(True)
@@ -1124,8 +1149,10 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.b_down.setEnabled(0 <= st.sel < len(st.plan.tracks) - 1)
         self.a_locate.setEnabled(has)
         pl = self._playing()
-        self.a_play.setText("Pause" if pl else "Play")
-        self.a_play.setIcon(theme.glyph_icon("❚❚" if pl else "▶"))
+        if pl != self._play_shown:                         # (drawing the icon takes longer than all the rest)
+            self._play_shown = pl
+            self.a_play.setText("Pause" if pl else "Play")
+            self.a_play.setIcon(theme.glyph_icon("❚❚" if pl else "▶"))
 
     def _update_title(self):
         self.setWindowTitle(f"{self.state.title()} — {APP}")
@@ -1212,6 +1239,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
 
 
 def run(argv):
+    sys.setswitchinterval(0.002)       # (the window gets its turn sooner while something is being rendered)
     app = QApplication(argv)
     app.setApplicationName(APP)
     app.setOrganizationName(ORG)
@@ -1223,6 +1251,9 @@ def run(argv):
         app.setWindowIcon(QIcon(str(icon)))
     w = MainWindow()
     w.show()
+    QTimer.singleShot(600, lambda: threading.Thread(target=dsp.warm, name="LoadFilters", daemon=True).start())
+    if os.environ.get("LMM_SAY_STARTED"):          # (packaging/smoke_app.py waits for this)
+        QTimer.singleShot(4000, lambda: Path(os.environ["LMM_SAY_STARTED"]).write_text(w.windowTitle(), encoding="utf-8"))
     for a in argv[1:]:
         if a.lower().endswith(".lmm") and Path(a).exists():
             w.load_session(a)

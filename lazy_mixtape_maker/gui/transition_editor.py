@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
                                QSpinBox, QVBoxLayout, QWidget)
 
 from .. import transitions as tr
+from .lazy import WhenSeen
 from .state import AppState
 
 
@@ -116,7 +117,7 @@ class TransitionEditor(QWidget):
             ease=self.ease.currentData()).to_dict()
 
 
-class TransitionsPanel(QWidget):
+class TransitionsPanel(WhenSeen, QWidget):
     """The mix window's "Video transitions" tab: the default for every song change, and an override for the
     transition into the selected song."""
 
@@ -154,9 +155,9 @@ class TransitionsPanel(QWidget):
             lambda v: setattr(v, "transition", self.default.value())))
         self.own.changed.connect(self._own_changed)
         self.use_video.toggled.connect(lambda c: None if self._busy else state.edit_video(lambda v: setattr(v, "use_video", c)))
-        state.changed.connect(self.refresh)
-        state.selection.connect(self.refresh)
-        state.library_changed.connect(self.refresh)
+        state.changed.connect(self.touch)
+        state.selection.connect(self.touch)
+        state.library_changed.connect(self.touch)
         self.refresh()
 
     def _uid(self):

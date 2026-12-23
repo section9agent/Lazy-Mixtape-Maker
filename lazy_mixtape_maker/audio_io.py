@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import os
+import queue
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -132,10 +135,7 @@ def file_id(path) -> str:
     return h.hexdigest()[:20]
 
 
-def decode(path, sr: int = SR, channels: int = 2, start: float | None = None,
-           duration: float | None = None, af: str | None = None) -> np.ndarray:
-    """Decode to float32, shape (channels, samples). `start`/`duration` are in
-    source seconds; `af` is an optional ffmpeg audio filter chain."""
+def _decode_cmd(path, sr: int, channels: int, start: float | None, duration: float | None, af: str | None) -> list:
     cmd = [ffmpeg(), "-v", "error", "-nostdin"]
     if start:
         cmd += ["-ss", f"{start:.6f}"]
@@ -144,13 +144,129 @@ def decode(path, sr: int = SR, channels: int = 2, start: float | None = None,
     cmd += ["-i", str(path), "-vn"]
     if af:
         cmd += ["-af", af]
-    cmd += ["-f", "f32le", "-acodec", "pcm_f32le", "-ac", str(channels), "-ar", str(sr), "-"]
-    proc = subprocess.run(cmd, capture_output=True)
+    return cmd + ["-f", "f32le", "-acodec", "pcm_f32le", "-ac", str(channels), "-ar", str(sr), "-"]
+
+
+class Stream:
+    """A file decoded as it's needed: float32, a few seconds ahead of the reading, so that only that much of it is
+    ever in memory (and the decoding goes on while what was read is being worked on)."""
+
+    BLOCK = 1 << 16                # frames decoded at a time
+    AHEAD = 8                      # blocks kept ready (12 seconds; 4 MB of stereo)
+
+    def __init__(self, path, sr: int = SR, channels: int = 2, start: float | None = None,
+                 duration: float | None = None, af: str | None = None):
+        self.path, self.channels = path, channels
+        self._err = tempfile.TemporaryFile()
+        self._proc = subprocess.Popen(_decode_cmd(path, sr, channels, start, duration, af), stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=self._err, **_no_window())
+        self._q: queue.Queue = queue.Queue(self.AHEAD)
+        self._now: np.ndarray | None = None        # what's left of the block being read
+        self._ended = self._closed = False
+        self._thread = threading.Thread(target=self._fill, name="decode", daemon=True)
+        self._thread.start()
+
+    def _fill(self):
+        size = self.BLOCK * self.channels * 4
+        block: np.ndarray | None = None
+        while not self._closed:
+            try:
+                raw = self._proc.stdout.read(size)
+                m = len(raw) // (4 * self.channels)
+                block = np.frombuffer(raw, np.float32, m * self.channels).reshape(m, self.channels).T if m else None
+            except (OSError, ValueError, MemoryError):
+                block = None
+            while not self._closed:
+                try:
+                    self._q.put(block, timeout=0.2)              # (None: that was all of it)
+                    break
+                except queue.Full:
+                    continue
+            if block is None:
+                return
+
+    def _next(self) -> bool:
+        """Make sure there's something in self._now. False at the end of the file."""
+        while not self._ended and (self._now is None or not self._now.shape[1]):
+            self._now = self._q.get()
+            if self._now is None:
+                self._ended = True
+                if self._proc.wait() != 0:
+                    raise AudioError(f"ffmpeg could not decode {self.path}: {self._said()}")
+        return not self._ended
+
+    def _said(self) -> str:
+        self._err.seek(0)
+        return self._err.read().decode(errors="replace")[:400]
+
+    def read_into(self, out: np.ndarray) -> int:
+        """Fill `out` (channels, n) with what comes next. Returns how much there was (less than n: the end)."""
+        have, n = 0, out.shape[1]
+        while have < n and self._next():
+            take = min(n - have, self._now.shape[1])
+            out[:, have:have + take] = self._now[:, :take]
+            self._now = self._now[:, take:]
+            have += take
+        return have
+
+    def skip(self, n: int) -> None:
+        while n > 0 and self._next():
+            take = min(n, self._now.shape[1])
+            self._now = self._now[:, take:]
+            n -= take
+
+    def close(self) -> None:
+        self._closed = True
+        try:
+            self._proc.kill()
+        except OSError:
+            pass
+        while True:                                # (the thread may be waiting to hand something over)
+            try:
+                self._q.get_nowait()
+            except queue.Empty:
+                break
+        self._thread.join(2)
+        for f in (self._proc.stdout, self._err):
+            try:
+                f.close()
+            except (OSError, ValueError):
+                pass
+        self._proc.wait()
+
+
+def decode(path, sr: int = SR, channels: int = 2, start: float | None = None,
+           duration: float | None = None, af: str | None = None) -> np.ndarray:
+    """Decode to float32, shape (channels, samples). `start`/`duration` are in
+    source seconds; `af` is an optional ffmpeg audio filter chain."""
+    room = int((duration if duration is not None else 240.0) * sr) + sr
+    out = np.empty((channels, room), np.float32)       # (read straight into its place: no second copy of the song)
+    n = 0
+    s = Stream(path, sr, channels, start, duration, af)
+    try:
+        while True:
+            got = s.read_into(out[:, n:])
+            n += got
+            if n < out.shape[1]:
+                break
+            more = np.empty((channels, out.shape[1] * 3 // 2), np.float32)
+            more[:, :n] = out
+            out = more
+    finally:
+        s.close()
+    if out.shape[1] > n + 2 * sr:                      # (much shorter than there was room for: give the rest back)
+        return out[:, :n].copy()
+    return out[:, :n]
+
+
+def to_wav(path, out_path, sr: int = SR, channels: int = 2) -> Path:
+    """Decode to a 16-bit WAV file, for looking at with Sound."""
+    cmd = [ffmpeg(), "-v", "error", "-nostdin", "-y", "-i", str(path), "-vn", "-ac", str(channels), "-ar", str(sr),
+           "-c:a", "pcm_s16le", "-rf64", "auto", "-f", "wav", str(out_path)]
+    proc = subprocess.run(cmd, capture_output=True, **_no_window())
     if proc.returncode != 0:
         raise AudioError(f"ffmpeg could not decode {path}: {proc.stderr.decode(errors='replace')[:400]}")
-    data = np.frombuffer(proc.stdout, dtype=np.float32)
-    data = data[: len(data) // channels * channels]
-    return np.ascontiguousarray(data.reshape(-1, channels).T)
+    return Path(out_path)
 
 
 def read_tags(path) -> dict:
@@ -180,61 +296,145 @@ def extract_cover(path, out_path) -> bool:
     if is_video_file(path):
         cmd += ["-ss", "1"]                       # a frame from just inside the video (the very first is often black)
     cmd += ["-i", str(path), "-an", "-frames:v", "1", str(out_path)]
-    return subprocess.run(cmd, capture_output=True).returncode == 0 and Path(out_path).exists()
+    return subprocess.run(cmd, capture_output=True, **_no_window()).returncode == 0 and Path(out_path).exists()
 
 
 WAV_LIMIT = 0xFFFFFFFF          # bytes a plain WAV file can hold
 
 
-def _no_window() -> dict:
-    return {"creationflags": 0x08000000} if sys.platform == "win32" else {}      # (no console window on Windows)
+def _no_window(gentle: bool = False) -> dict:
+    """For starting another program: no console window on Windows. gentle: it lets everything else go first (long
+    jobs that would keep every core busy)."""
+    return {"creationflags": 0x08000000 | (0x4000 if gentle else 0)} if sys.platform == "win32" else {}
 
 
-def write_audio(path, audio: np.ndarray, sr: int = SR, metadata: dict | None = None) -> None:
-    """Write (2, n) float audio. wav = 24-bit, flac = 24-bit (max compression),
+def go_gently(pid: int) -> None:
+    """The same as _no_window(gentle=True) on Linux and macOS, once the program has been started."""
+    if hasattr(os, "setpriority"):
+        try:
+            os.setpriority(os.PRIO_PROCESS, pid, 5)
+        except OSError:
+            pass
+
+
+class Writer:
+    """An audio file written a stretch at a time: wav = 24-bit, flac = 24-bit (max compression), mp3 = 320 kbps CBR.
+    `frames`: about how long it will be at most (a WAV over 4 GB has to be an RF64, and that's settled at the start)."""
+
+    def __init__(self, path, sr: int = SR, channels: int = 2, frames: int = 0, metadata: dict | None = None):
+        self.path, self.sr, self.channels = Path(path), sr, channels
+        self.frames = 0                   # written so far
+        self._file = self._proc = self._err = None
+        ext = self.path.suffix.lower()
+        if ext == ".wav":                 # a plain WAV can't be over 4 GB (about 6 3/4 hours at 24-bit): RF64 can
+            fmt = "RF64" if frames * channels * 3 + 1024 >= WAV_LIMIT else "WAV"
+            self._file = sf.SoundFile(str(self.path), "w", sr, channels, subtype="PCM_24", format=fmt)
+        elif ext == ".flac":
+            self._file = sf.SoundFile(str(self.path), "w", sr, channels, subtype="PCM_24", format="FLAC",
+                                      compression_level=1.0)
+        elif ext == ".mp3":
+            cmd = [ffmpeg(), "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(channels),
+                   "-i", "-", "-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"]
+            for k, v in (metadata or {}).items():
+                cmd += ["-metadata", f"{k}={v}"]
+            self._err = tempfile.TemporaryFile()
+            self._proc = subprocess.Popen(cmd + [str(self.path)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                          stderr=self._err, **_no_window())
+        else:
+            raise AudioError(f"Unsupported output format '{ext}'. Use .wav, .mp3 or .flac.")
+
+    def write(self, audio: np.ndarray) -> None:
+        """(channels, n) float samples, following on from the last."""
+        b = np.ascontiguousarray(np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0).T)
+        if self._proc is not None:
+            try:
+                self._proc.stdin.write(b)
+            except (BrokenPipeError, OSError):
+                raise AudioError(f"mp3 encode failed: {self._said()}") from None
+        else:
+            self._file.write(b)
+        self.frames += len(b)
+
+    def _said(self) -> str:
+        self._proc.wait()
+        self._err.seek(0)
+        return self._err.read().decode(errors="replace")[:400]
+
+    def close(self) -> None:
+        """Finish the file."""
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+        if self._proc is not None:
+            proc, self._proc = self._proc, None
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            code = proc.wait()
+            self._err.seek(0)
+            said = self._err.read().decode(errors="replace")[:400]
+            self._err.close()
+            if code != 0:
+                raise AudioError(f"mp3 encode failed: {said}")
+
+    def discard(self) -> None:
+        """It isn't wanted after all (cancelled, or something went wrong): stop, and delete what there is of it."""
+        if self._proc is not None:
+            self._proc.kill()
+            self._proc.wait()
+            self._proc = None
+            self._err.close()
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+class Sound:
+    """An audio file looked at like an array (channels, n): sound[:, a:b] reads just that stretch, so a mix of any
+    length can be saved in another format, or listened to by the visuals, without loading it."""
+
+    AHEAD, BACK = 1 << 17, 1 << 14         # read this much at a time, from a little before what was asked for
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self._f = sf.SoundFile(str(path))
+        self.shape = (self._f.channels, self._f.frames)
+        self.sr = self._f.samplerate
+        self._at, self._x = 0, np.zeros((self._f.channels, 0), np.float32)
+        self._lock = threading.Lock()
+
+    def __getitem__(self, idx) -> np.ndarray:
+        s = idx[1]
+        a = max(0, s.start or 0)
+        b = self.shape[1] if s.stop is None else min(self.shape[1], s.stop)
+        if b <= a:
+            return np.zeros((self.shape[0], 0), np.float32)
+        with self._lock:
+            if a < self._at or b > self._at + self._x.shape[1]:
+                self._at = max(0, a - self.BACK)
+                self._f.seek(self._at)
+                self._x = self._f.read(max(b - self._at, self.AHEAD), dtype="float32", always_2d=True).T
+            return self._x[:, a - self._at:b - self._at]
+
+    def close(self) -> None:
+        self._f.close()
+
+
+def write_audio(path, audio, sr: int = SR, metadata: dict | None = None) -> None:
+    """Write (2, n) float audio (an array or a Sound). wav = 24-bit, flac = 24-bit (max compression),
     mp3 = 320 kbps CBR."""
-    path = Path(path)
-    ext = path.suffix.lower()
     n = audio.shape[1]
     step = 30 * sr                        # written half a minute at a time: a long mix is never copied whole
-
-    def blocks():
+    w = Writer(path, sr, audio.shape[0], n, metadata)
+    try:
         for a in range(0, n, step):
-            yield np.clip(np.asarray(audio[:, a:a + step], dtype=np.float32), -1.0, 1.0).T
-    if ext in (".wav", ".flac"):
-        if ext == ".wav":                 # a plain WAV can't be over 4 GB (about 6 3/4 hours at 24-bit): RF64 can
-            fmt = "RF64" if n * audio.shape[0] * 3 + 1024 >= WAV_LIMIT else "WAV"
-            f = sf.SoundFile(str(path), "w", sr, audio.shape[0], subtype="PCM_24", format=fmt)
-        else:
-            f = sf.SoundFile(str(path), "w", sr, audio.shape[0], subtype="PCM_24", format="FLAC",
-                             compression_level=1.0)
-        with f:
-            for b in blocks():
-                f.write(b)
-    elif ext == ".mp3":
-        cmd = [ffmpeg(), "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(audio.shape[0]),
-               "-i", "-", "-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"]
-        for k, v in (metadata or {}).items():
-            cmd += ["-metadata", f"{k}={v}"]
-        cmd.append(str(path))
-        import tempfile
-        with tempfile.TemporaryFile() as err:
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err,
-                                    **_no_window())
-            broken = False
-            try:
-                for b in blocks():
-                    proc.stdin.write(np.ascontiguousarray(b).tobytes())
-            except (BrokenPipeError, OSError):
-                broken = True
-            finally:
-                try:
-                    proc.stdin.close()
-                except OSError:
-                    pass
-            code = proc.wait()
-            if code != 0 or broken:
-                err.seek(0)
-                raise AudioError(f"mp3 encode failed: {err.read().decode(errors='replace')[:400]}")
-    else:
-        raise AudioError(f"Unsupported output format '{ext}'. Use .wav, .mp3 or .flac.")
+            w.write(audio[:, a:a + step])
+        w.close()
+    except BaseException:
+        w.discard()
+        raise
