@@ -20,13 +20,10 @@ import synth  # noqa: E402
 BODY = [("intro", 4), ("verse", 8), ("chorus", 8), ("outro", 4)]
 
 
-def disc(app: str, session: Path, work: Path, env: dict) -> bool:
-    """A DVD of the mix, with the program's own ffmpeg, menu pictures and lettering. (Where there's no OpenGL, as on GitHub's
-    Windows computers, nothing can be drawn: there it's only checked that everything it needs is in the package.)"""
-    s = json.loads(session.read_text(encoding="utf-8"))
-    s.setdefault("extra", {})["video"] = {"width": 320, "height": 180, "fps": 30, "mode": "single", "single_shader": "builtin:plasma"}
+def disc(app: str, work: Path, env: dict) -> bool:
+    """A DVD of a very short mix, with the program's own ffmpeg, menu pictures and lettering. (Where there's no OpenGL, as on
+    GitHub's Windows computers, nothing can be drawn: there it's only checked that everything it needs is in the package.)"""
     small, iso = work / "small.lmm", work / "disc.iso"
-    small.write_text(json.dumps(s), encoding="utf-8")
     package = Path(app).resolve().parent.parent
     ffmpeg = [p for p in package.rglob("ffmpeg*") if p.is_file() and p.stat().st_size > 5e6]
     there = {kind: len({p.name for p in package.rglob(f"menus/{kind}")}) for kind in ("*.glsl", "fonts/*.ttf", "fonts/LICENSES.txt", "thumbs/*.jpg")}
@@ -45,12 +42,24 @@ def disc(app: str, session: Path, work: Path, env: dict) -> bool:
     except Exception as e:  # noqa: BLE001
         print("disc: no OpenGL here, so it can't be tried:", str(e)[:200])
         return True
+    # Short, because GitHub's Macs draw without a graphics card too, and take many times longer than a real one.
+    songs = [work / "Short - one.wav", work / "Short - two.wav"]
+    for f, bpm, root in zip(songs, (120, 124), (9, 4)):
+        synth.make_song(f, bpm, root, True, structure=[("verse", 1), ("chorus", 3), ("outro", 1)], fmt="wav", tags={"title": f.stem[8:], "artist": "Short"})
+    r = subprocess.run([app, "mix", *map(str, songs), "-o", str(work / "short.wav"), "--session", str(small), "--overlap-bars", "1"],
+                       env=env, timeout=600, capture_output=True, text=True)
+    if r.returncode or not small.exists():
+        print("disc: the short mix failed:", (r.stdout or "")[-1000:], (r.stderr or "")[-2000:])
+        return False
+    s = json.loads(small.read_text(encoding="utf-8"))
+    s.setdefault("extra", {})["video"] = {"width": 320, "height": 180, "fps": 30, "mode": "single", "single_shader": "builtin:plasma"}
+    small.write_text(json.dumps(s), encoding="utf-8")
     t0 = time.time()
-    r = subprocess.run([app, "disc", str(small), "-o", str(iso), "--menu", "radio", "--tv", "pal"], env=env, timeout=1500, capture_output=True, text=True)
+    r = subprocess.run([app, "disc", str(small), "-o", str(iso), "--menu", "ink", "--tv", "pal"], env=env, timeout=1500, capture_output=True, text=True)
     size = iso.stat().st_size if iso.exists() else 0
     said = (r.stdout or "") + (r.stderr or "")
     print("disc: exit code", r.returncode, f"after {time.time() - t0:.0f} s, {size / 1e6:.0f} MB", said[-1500:])
-    return r.returncode == 0 and size > 2e7 and b"VIDEO_TS" in iso.open("rb").read(1 << 20)
+    return r.returncode == 0 and size > 1e7 and b"VIDEO_TS" in iso.open("rb").read(1 << 20)
 
 
 def main(app: str) -> int:
@@ -91,7 +100,7 @@ def main(app: str) -> int:
             ok = False
             print(said[-3000:])
     if ok:
-        ok = disc(app, session, work, env)
+        ok = disc(app, work, env)
     print("SMOKE TEST", "PASSED" if ok else "FAILED")
     return 0 if ok else 1
 
