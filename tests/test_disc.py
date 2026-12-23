@@ -486,6 +486,41 @@ def test_a_bluray(app, data, mix, short_menu, tmp_path, picture, style):
         assert p.returncode == 0 and not bad, p.stderr[-800:]
 
 
+@pytest.mark.parametrize("kind", ["dvd", "bluray"])
+def test_a_whole_disc_from_ready_made_pictures(app, data, mix, short_menu, tmp_path, monkeypatch, kind):
+    """The whole way to a disc, on computers that can't draw as well (GitHub's Windows ones have no OpenGL)."""
+    class Ready:
+        def __init__(self, w, h, audio, fps=30.0):
+            self.w, self.h, self.fps, self.warnings = w, h, fps, []
+
+        def release(self):
+            pass
+
+    def draw(self, r, t, k):
+        a = np.full((r.h, r.w, 3), (40, 20, 60), np.uint8)
+        x = k * 6 % (r.w - 60)
+        a[r.h // 4:r.h // 2, x:x + 60] = (250, 200, 90)                         # (something that moves)
+        return a.tobytes()
+    monkeypatch.setattr(author, "GLRenderer", Ready)
+    monkeypatch.setattr(author.FrameComposer, "draw", draw)
+    folder = tmp_path / "My Mix's exports"
+    folder.mkdir()
+    out = folder / "Ready made & finished.iso"
+    out.write_bytes(b"an earlier one")
+    res = author.make_disc(settings(kind, size="4.7" if kind == "dvd" else "25", picture="720p60", menu={"style": "covers"}), out_path=out, name="Ready made", **small(mix))
+    assert Path(res["image"]) == out and res["bytes"] == out.stat().st_size and res["chapters"] == 3 and not res["warnings"]
+    assert [p.name for p in folder.iterdir()] == [out.name]                     # nothing left behind
+    u = Udf(out)
+    for name in [n for n in u.files if n.endswith((".VOB", ".m2ts"))]:
+        f = tmp_path / "x.bin"
+        f.write_bytes(u.read(name))
+        p = subprocess.run([audio_io.ffmpeg(), "-v", "error", "-i", str(f), "-map", "0:v:0", "-f", "framemd5", "-"], capture_output=True, text=True)
+        n = sum(not x.startswith("#") for x in p.stdout.splitlines())
+        assert p.returncode == 0 and n > 60, (name, p.stderr[-500:])
+        if name in ("VIDEO_TS/VTS_01_1.VOB", "BDMV/STREAM/00000.m2ts"):         # every picture of the film is there
+            assert abs(n - res["seconds"] * (30 if kind == "dvd" else 60) / 1.001) <= 2, n
+
+
 def test_a_long_dvd_has_several_files_and_two_layers(app, data, mix, short_menu, tmp_path, monkeypatch):
     need_quick_gl()
     monkeypatch.setattr(dvd, "FILE_SECTORS", 1500)                              # (in miniature)
