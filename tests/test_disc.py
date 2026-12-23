@@ -388,9 +388,15 @@ def small(mix):
 
 
 @pytest.mark.parametrize("tv, style", [("NTSC", "departures"), ("PAL", "sunset")])
-def test_a_dvd(app, data, mix, short_menu, tmp_path, tv, style):
+def test_a_dvd(app, data, mix, short_menu, tmp_path, monkeypatch, tv, style):
     need_gl()
-    said = []
+    said, taken = [], []
+
+    class Watched(author._Brake):
+        def softness(self, k):
+            taken.append(self.used())
+            return super().softness(k)
+    monkeypatch.setattr(author, "_Brake", Watched)
     out = tmp_path / "Little mix.iso"
     res = author.make_disc(settings("dvd", tv=tv, menu={"style": style}), out_path=out, name="Little mix", progress=lambda m, f: said.append(f), **small(mix))
     assert Path(res["image"]) == out and res["bytes"] == out.stat().st_size and res["chapters"] == 3 and not res["warnings"]
@@ -403,6 +409,7 @@ def test_a_dvd(app, data, mix, short_menu, tmp_path, tv, style):
     vmg, vts, film, menu = get("VIDEO_TS/VIDEO_TS.IFO"), get("VIDEO_TS/VTS_01_0.IFO"), get("VIDEO_TS/VTS_01_1.VOB"), get("VIDEO_TS/VTS_01_0.VOB")
     assert vmg[:12] == b"DVDVIDEO-VMG" and vts[:12] == b"DVDVIDEO-VTS" and vts == get("VIDEO_TS/VTS_01_0.BUP")
     u32 = lambda b, at: struct.unpack_from(">I", b, at)[0]                              # noqa: E731
+    assert taken == sorted(taken) and taken[0] == 0 and len(film) * .6 < taken[-1] <= len(film)      # (the brake watches the film's size)
     # one chapter for every song
     t = u32(vts, 0xC8) * SECTOR
     assert struct.unpack_from(">H", vts, t)[0] == 1
@@ -540,6 +547,64 @@ def test_a_finished_file_is_never_lost(tmp_path, monkeypatch):
 def test_how_many_parts():
     assert video.parts_for(1e9) == 1 and video.parts_for(video.LIMIT * 1.05) == 2 and video.parts_for(video.LIMIT * 3.5) >= 4
     assert video.part_path("a/My Mix.mp4", 2) == Path("a/My Mix - Part 2.mp4")
+
+
+def test_long_blurays_keep_their_peaks_near_the_average():
+    """x264 only holds a film's average size all the way through if it can't go far above it: a long quiet mix with a busy
+    end came out 30% too big for the disc."""
+    seen = 0
+    for hours in (1, 2, 3, 5, 7.5, 10, 15):
+        for size in ("25", "50"):
+            p = author.plan_disc(author.DiscSettings("bluray", size), hours * 3600, 200)
+            if p.fits and p.crf is None:
+                seen += 1
+                assert p.rate <= p.most <= 1.41 * p.rate
+            elif p.fits:                                                        # (as good as it gets: even its peaks fit)
+                assert (p.most + p.sound_rate) * hours * 3600 / 8 < p.settings.capacity
+    assert seen >= 5
+
+
+@pytest.mark.parametrize("busy", [(0.0, 1.5), (0.8, 2.6), (0.97, 5.0)])
+def test_the_brake_keeps_a_long_film_within_its_room(busy):
+    """A stand-in for an encoder that doesn't hold its size: from some point on, every picture takes far too much."""
+    since, much = busy
+    n, room, late, used = 300_000, 4.2e9, 60, [0.0]                             # (what it has made shows two seconds later)
+    b = author._Brake(room, n, (64, 64), lambda: used[max(0, len(used) - late)])
+    for k in range(n):
+        used.append(used[-1] + room / n * (much if k >= n * since else .99) / 3 ** b.softness(k))
+    assert room * .97 < used[-1] < room * 1.005                                 # (the disc has 1% more than the brake is told)
+    # ... and it leaves alone a film whose size only goes up and down a little, as x264's does (by a minute of its rate, say)
+    at = [0]
+    b = author._Brake(room, n, (64, 64), lambda: room * .98 * at[0] / n + room * 60 / 27000 * np.sin(at[0] / 9000))
+    for at[0] in range(0, n, 50):
+        assert b.softness(at[0]) == 0
+    noise = np.random.default_rng(1).integers(0, 255, (64, 64, 3), np.uint8)
+    b = author._Brake(1e6, 10, (64, 64), lambda: 2e7)
+    soft = np.frombuffer(b(noise.tobytes(), 1), np.uint8).reshape(noise.shape)
+    assert b.most >= 3 and soft.std() < noise.std() / 5 and abs(float(soft.mean()) - noise.mean()) < 3
+
+
+def test_a_film_that_runs_ahead_gets_softer_instead_of_too_big(app, data, mix, short_menu, tmp_path, monkeypatch):
+    """Every picture is noise, and the encoder keeps to one quality instead of a size: the disc is still made, and it fits."""
+    need_gl()
+    room = 70_000_000 // SECTOR * SECTOR
+    monkeypatch.setitem(author.SIZES["bluray"], "25", (author.SIZES["bluray"]["25"][0], room))
+    monkeypatch.setattr(author._Brake, "SLACK", 1e5)
+    monkeypatch.setattr(author, "plan_disc", lambda s, seconds, songs: author.DiscPlan(s, seconds, songs, sound_rate=1_536_000))
+
+    def careless(p, room, seconds):
+        p.crf, p.most = 17.0, 38_000_000
+    monkeypatch.setattr(author, "film_rate", careless)
+    noise = {}
+
+    def draw(self, r, t, k):
+        if not noise:
+            rng = np.random.default_rng(3)
+            noise.update({i: rng.integers(0, 255, r.w * r.h * 3, np.uint8).tobytes() for i in range(5)})
+        return noise[k % 5]
+    monkeypatch.setattr(author.FrameComposer, "draw", draw)
+    res = author.make_disc(settings("bluray", size="25", picture="720p60"), out_path=tmp_path / "x.iso", **small(mix))
+    assert room * .5 < res["bytes"] <= room and "softer" in res["warnings"][-1]
 
 
 # ------------------------------------------------------------------ the screens

@@ -103,6 +103,23 @@ class DiscPlan:
         return self.quality != "long"
 
 
+def film_rate(p: DiscPlan, room: float, seconds: float) -> None:
+    """The picture's rate, for a film that may take this many bytes."""
+    seconds = max(1.0, seconds)
+    if p.settings.kind == "dvd":
+        total = room * 8 / seconds * .985 - 40_000                # (2 KB packs, and the navigation in them)
+        p.rate = int(max(300_000, min(p.most * .92, total - p.sound_rate)))
+        return
+    v = room * 8 / seconds * .955 - 330_000 - p.sound_rate        # (192 bytes for 184, and the clock and tables)
+    if p.crf is not None:                                         # (never more than what fits)
+        p.rate, p.most = 14_000_000, int(min(30_000_000, v))
+    else:
+        # The peaks are kept near the average, because then x264 holds the average all the way through. With more freedom
+        # it only looks at the film as a whole: a long quiet mix with a busy last hour came out 30% too big.
+        p.rate = int(max(800_000, v))
+        p.most = int(min(30_000_000, p.rate * 1.4))
+
+
 def plan_disc(s: DiscSettings, seconds: float, songs: int) -> DiscPlan:
     p = DiscPlan(s, seconds, songs)
     room = s.capacity * FULL
@@ -118,8 +135,8 @@ def plan_disc(s: DiscSettings, seconds: float, songs: int) -> DiscPlan:
             p.sound = "ac3"
             p.sound_rate = next(r for least, r in ((3_600_000, 448_000), (2_600_000, 384_000), (1_900_000, 256_000), (0, 192_000)) if total >= least or not least)
             p.most = 8_000_000
-        p.rate = int(min(p.most * .92, total - p.sound_rate))
-        q = p.rate
+        q = min(p.most * .92, total - p.sound_rate)
+        film_rate(p, room, seconds)
         p.quality = "best" if q >= 5_500_000 else "good" if q >= 3_700_000 else "fair" if q >= 2_100_000 else "poor" if q >= 950_000 else "long"
         if q < 2_900_000:
             p.soft = (544, 480) if q >= 2_100_000 else (400, 360) if q >= 1_400_000 else (320, 240)
@@ -131,10 +148,8 @@ def plan_disc(s: DiscSettings, seconds: float, songs: int) -> DiscPlan:
         if total < 9_000_000:
             p.sound_rate = 1_536_000
         v = total - p.sound_rate
-        if v >= 18_000_000:                                       # room to spare: as good as it gets
-            p.crf, p.rate, p.most = 17.0, 14_000_000, int(min(30_000_000, v))
-        else:
-            p.rate, p.most = int(v), int(min(30_000_000, max(v * 2.5, 4_000_000)))
+        p.crf = 17.0 if v >= 18_000_000 else None                 # room to spare: as good as it gets
+        film_rate(p, room, seconds)
         p.quality = "best" if v >= 11_000_000 else "good" if v >= 5_000_000 else "fair" if v >= 3_000_000 else "poor" if v >= 1_700_000 else "long"
         p.bytes = int((p.rate + p.sound_rate + 330_000) * seconds / 8 / .955 + 90e6)
     return p
@@ -504,6 +519,33 @@ class _Clock:
         self._say(f"{msg} {100 * k // max(1, n)}%{self._time.left(k, n)}", f0 + (f1 - f0) * k / max(1, n))
 
 
+class _Brake:
+    """Keeps a film within its room. The encoder aims for the right size by itself, but should it ever run ahead of it, the
+    pictures are made softer until it's back: a soft passage is better than a disc that turns out too small, hours later."""
+    AHEAD = .02                                                   # how much of the room it may be ahead by at first: there's time to make up for it
+    SLACK = 4e6                                                   # (it always is a little ahead or behind)
+
+    def __init__(self, room: float, frames: int, size: tuple[int, int], used):
+        self.room, self.frames, self.size, self.used, self.most = room, max(1, frames), size, used, 0.0
+
+    def softness(self, k: int) -> float:
+        """How soft picture k should be: 0 (as it is) to 5 (hardly more than patches of colour)"""
+        ahead = self.used() - self.room * (self.AHEAD + (1 - self.AHEAD) * k / self.frames)
+        late = self.room * .0015 + self.SLACK
+        return min(5.0, max(0.0, (ahead - late) / (late / 4)))
+
+    def __call__(self, picture: bytes, k: int) -> bytes:
+        soft = self.softness(k)
+        if soft < .1:
+            return picture
+        from PIL import Image
+        self.most = max(self.most, soft)
+        w, h = self.size
+        a = Image.frombuffer("RGB", self.size, picture, "raw", "RGB", 0, 1)
+        a = a.resize((max(8, round(w / 2 ** soft)), max(8, round(h / 2 ** soft))), Image.Resampling.BOX)
+        return a.resize(self.size, Image.Resampling.BILINEAR).tobytes()
+
+
 class _Files:
     """A DVD's film, spread over files of 1 GB."""
 
@@ -594,12 +636,14 @@ class _Job:
         self.warnings: list[str] = []
 
     # -- the film
-    def film(self, cmd: list[str], sink, rate, size, f0: float) -> int:
-        """Draw the mix's video and hand it to ffmpeg, whose result goes to sink. -> frames"""
+    def film(self, cmd: list[str], sink, rate, size, f0: float, room: float, used) -> int:
+        """Draw the mix's video and hand it to ffmpeg, whose result goes to sink. room: the bytes it may take, used(): what it
+        has taken. -> frames"""
         fps = rate[0] / rate[1]
         n = max(1, int(math.ceil(self.seconds * fps - .02)))
         comp = FrameComposer(self.segments, self.wins, self.seconds, self.vs, self.shaders, self.plan.master_bpm)
         r = GLRenderer(*size, AudioTexture(self.sound, SR), fps=fps)
+        brake = _Brake(room, n, size, used)
         enc = None
         try:
             enc = _Encoder(cmd, sink)
@@ -607,7 +651,7 @@ class _Job:
                 if k % 8 == 0:
                     self.clock.check()
                     self.clock.frames("Rendering the video", k, n, f0, .985)
-                enc.write(comp.draw(r, k / fps, k))
+                enc.write(brake(comp.draw(r, k / fps, k), k))
             enc.finish()
         except BaseException:
             if enc is not None:
@@ -616,6 +660,8 @@ class _Job:
         finally:
             self.warnings += [w for w in r.warnings if w not in self.warnings]
             r.release()
+        if brake.most:
+            self.warnings.append("The visuals are so busy that parts of the video were made softer, so that it all fits on the disc.")
         return n
 
     def render_size(self, w: int, h: int) -> tuple[int, int]:
@@ -712,7 +758,9 @@ class _Job:
         menu_video = dvd.vobs(tv, scans)
         bg.unlink(missing_ok=True)
 
-        # the film
+        # the film: it gets all the room that the menu (and the second copy of the tables) leaves
+        limit, here = s.capacity, (im.next + room) * SECTOR
+        film_rate(p, limit * FULL - here, self.seconds)
         size = self.render_size(1280, 720)
         clean = "scale=out_color_matrix=bt601:out_range=tv"
         scale = f"scale={w}:{h}:flags=lanczos:out_color_matrix=bt601:out_range=tv"
@@ -724,13 +772,12 @@ class _Job:
         files = _Files(im)
         two = s.size == "8.5"
         scan = dvd.Scan(tv, set(chapters[1:]) or {-1}, files.start, every=round(45 * fps) if two else 0)
-        limit = s.capacity
 
         def sink(data):
             files.write(scan.feed(data))
             if im.next * SECTOR + files.f.node.size > limit:
                 raise DiscError("The film got bigger than the disc. Choose a bigger disc.")
-        self.film(cmd, sink, tv.rate, size, .25)
+        self.film(cmd, sink, tv.rate, size, .25, limit * .99 - here, lambda: (im.next - files.start) * SECTOR + files.f.node.size)
         files.write(scan.finish())
         files.f.close()
         film_at = files.start
@@ -854,7 +901,9 @@ class _Job:
         f.write(clip.finish())
         f.close()
 
-        # the film
+        # the film: it gets all the room that the menu leaves (but for the tables, which come last)
+        here = im.next * SECTOR + 25e6
+        film_rate(p, s.capacity * FULL - here, self.seconds)
         size = self.render_size(w, h)
         scale = "" if size == (w, h) else f"scale={w}:{h}:flags=bicubic,"
         cmd = [audio_io.ffmpeg(), *QUIET, *_frames_in(size, fmt.rate), "-i", str(self.sound.path), "-map", "0:v", "-map", "1:a",
@@ -866,7 +915,7 @@ class _Job:
             g.write(film.feed(data))
             if im.next * SECTOR + g.node.size > s.capacity:
                 raise DiscError("The film got bigger than the disc. Choose a bigger disc.")
-        self.film(cmd, sink, fmt.rate, size, .25)
+        self.film(cmd, sink, fmt.rate, size, .25, s.capacity * .99 - here, lambda: g.node.size)
         g.write(film.finish())
         g.close()
         clock.say("Writing chapters and navigation…", .985)
