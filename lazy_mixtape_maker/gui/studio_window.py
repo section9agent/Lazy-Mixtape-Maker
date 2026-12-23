@@ -809,6 +809,10 @@ class StudioWindow(TaskMixin, QMainWindow):
                     ch["mode"] = mode
                 self._video(**ch)
 
+    def _song_length(self, m) -> float:
+        later = [x.time for x in self.project.markers if x.time > m.time]
+        return max(0.0, (min(later) if later else self.project.duration or m.time) - m.time)
+
     def _song_info(self):
         """The same song-info dialog as the mix window. The file's own information belongs to the first song."""
         m = self.project.find(self.sel) if self.sel else None
@@ -820,7 +824,7 @@ class StudioWindow(TaskMixin, QMainWindow):
         fc = self.file_cover if first else None
         cur = None if m.cover == "none" else (m.cover if m.cover and Path(m.cover).is_file() else fc)
         dlg = SongInfoDialog(m.artist, m.title, cur, tags["artist"], tags["title"], fc, self, "",
-                             str(self.settings.value("last_dir", "")))
+                             str(self.settings.value("last_dir", "")), duration=self._song_length(m), tmp=self.tmp)
         if not dlg.exec():
             return
         v = dlg.values()
@@ -849,6 +853,7 @@ class StudioWindow(TaskMixin, QMainWindow):
                 return
             if sid == "@video":                      # back to the audio file's own picture
                 m.shader = ""
+                p.video.use_video = True
                 if m.clip:
                     p.set_clip(uid, off=True)
                 return

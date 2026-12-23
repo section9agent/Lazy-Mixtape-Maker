@@ -12,7 +12,7 @@ from .. import cue as cuemod, effects as fxmod, plan as planmod
 from pathlib import Path
 
 from ..audio_io import SR, is_video_file
-from ..video import MODE_LABELS, MODES, resolve_assignments
+from ..video import MODE_LABELS, MODES, resolve_assignments, shows_own_video
 from .fit import FitTabs
 from .lazy import VisualItem, WhenSeen, on_screen
 from ..visuals import VISUAL_SOURCES, visual_label
@@ -716,13 +716,15 @@ class TrackVisualTab(_Tab):
         if str(cur).startswith("@clip:"):
             remembered = cur[6:]
         pick = self.state.shaders.get(cur) if cur else None
-        items = [("✦ Let the app choose" + (f" (now: {pick.name})" if pick is not None and t is not None
-                                            and t.uid not in self.state.video.assignments
-                                            and not (path and is_video_file(path)) else ""), "@auto")]
+        is_video_song = bool(path and is_video_file(path))
+        own_video = t is not None and shows_own_video(self.state.video, t.uid, path)
+        mine = self.state.video.assignments.get(t.uid, "") if t is not None and self.state.video.mode == "per_song" else ""
+        items = [("✦ Let the app choose" + (" a visual" if is_video_song else "")
+                  + (f" (now: {pick.name})" if pick is not None and not own_video and mine in ("", "@auto") else ""), "@auto")]
+        if is_video_song:
+            items.insert(0, ("▶ This song's own video", "@video"))
         if remembered:
             items.append(("▶ Video clip: " + Path(remembered).name, "@clip:" + remembered))
-        if path and is_video_file(path):
-            items.append(("▶ This song's own video", "@video"))
         rest = [(visual_label(sh), sh.id) for sh in self.state.shaders.all()]
         self.combo.blockSignals(True)
         if self._listed != rest:                       # (hundreds of visuals: only when they've changed)
@@ -744,11 +746,8 @@ class TrackVisualTab(_Tab):
         res = self._resolved()
         sid = res[self.idx()] if self.idx() < len(res) else ""
         self.head.setText(f"Visual while <b>{self.state.lib[t.song_id].title}</b> plays")
-        own_video = bool(self.state.video.use_video and path and is_video_file(path)
-                         and not (self.state.video.mode == "per_song" and self.state.video.assignments.get(t.uid)))
         self.combo.blockSignals(True)
-        chosen = self.state.video.mode == "per_song" and t.uid in self.state.video.assignments
-        self.combo.setCurrentIndex(max(0, self.combo.findData("@video" if own_video else sid if chosen else "@auto")))
+        self.combo.setCurrentIndex(max(0, self.combo.findData("@video" if own_video else sid if mine not in ("", "@auto") else "@auto")))
         self.combo.blockSignals(False)
         sh = self.state.shaders.get(sid)
         is_vid = str(sid).startswith("@clip:") or own_video
@@ -793,7 +792,7 @@ class TrackVisualTab(_Tab):
         v = self.state.video
         if str(sid).startswith("@clip:"):
             return ("clip", sid[6:])
-        if v.use_video and path and is_video_file(path) and not (v.mode == "per_song" and v.assignments.get(t.uid)):
+        if shows_own_video(v, t.uid, path):
             return ("video", path)
         sh = self.state.shaders.get(sid)
         return ("shader", sh) if sh else None
@@ -936,8 +935,11 @@ class TrackVisualTab(_Tab):
         self._assign(self.combo.currentData())
 
     def _assign(self, sid):
-        if sid is None or (sid == "@auto" and self.state.video.mode != "per_song"):
-            return
+        t = self.state.selected_track()
+        path = self.state.paths.get(t.song_id) if t is not None else None
+        video_song, own_now = bool(path and is_video_file(path)), t is not None and shows_own_video(self.state.video, t.uid, path)
+        if sid is None or (sid == "@auto" and self.state.video.mode != "per_song" and not own_now) or (sid == "@video" and own_now):
+            return                                      # (it's like that already)
         res = self._resolved()
         i = self.idx()
         uids = [t.uid for t in self.state.plan.tracks]
@@ -950,11 +952,12 @@ class TrackVisualTab(_Tab):
                 # video songs keep showing their own video unless you pick something for them
                 v.auto_picks = {u: s for u, s in zip(uids, res) if u not in vids}
                 v.mode = "per_song"
-            if sid == "@auto":                          # back to the app's choice
+            if sid == "@auto" and video_song and v.use_video:
+                v.assignments[uids[i]] = "@auto"        # a video song shows its own video unless it's told otherwise
+            elif sid == "@auto" or (sid == "@video" and v.use_video):       # back to what it does by itself
                 v.assignments.pop(uids[i], None)
-            elif sid == "@video":                         # back to the song's own video: no visual assigned
-                v.assignments.pop(uids[i], None)
-                v.use_video = True
+            elif sid == "@video":                         # (turned off for the mix, but not for this song)
+                v.assignments[uids[i]] = "@video"
             else:
                 v.assignments[uids[i]] = sid
                 if str(sid).startswith("@clip:"):
@@ -1103,6 +1106,13 @@ class VisualsPanel(WhenSeen, QWidget):
         f2.addRow("Size", self.res)
         f2.addRow("Frame rate", self.fps)
         f2.addRow("Videos of another shape", self.vfit)
+        self.use_video = QCheckBox("Video songs show their own video")
+        self.use_video.setToolTip("Songs that are video files (a music video, say) show their own picture, in time with the "
+                                  "music, instead of a visual. You can still pick something else for a song in its Visual tab.")
+        self.b_own = QPushButton("Own video for every video song")
+        self.b_own.setToolTip("Some video songs have a visual or a clip picked for them: show their own videos again")
+        form.addWidget(self.use_video)
+        form.addWidget(self.b_own)
         form.addLayout(f2)
         form.addWidget(self.overlay)
         form.addStretch(1)
@@ -1118,6 +1128,8 @@ class VisualsPanel(WhenSeen, QWidget):
         self.reroll.clicked.connect(lambda: state.edit_video(lambda v: setattr(v, "seed", v.seed + 1)))
         self.res.currentIndexChanged.connect(self._size)
         self.fps.currentIndexChanged.connect(self._fps)
+        self.use_video.toggled.connect(lambda c: None if self._busy else state.edit_video(lambda v: setattr(v, "use_video", c)))
+        self.b_own.clicked.connect(self._all_own)
         self.overlay.toggled.connect(lambda c: None if self._busy else state.edit_video(lambda v: setattr(v, "show_overlay", c)))
         self.vfit.activated.connect(lambda _: None if self._busy else state.edit_video(
             lambda v: setattr(v, "video_fit", self.vfit.currentData())))
@@ -1171,8 +1183,24 @@ class VisualsPanel(WhenSeen, QWidget):
         self.res.setCurrentIndex(max(0, self.res.findData(f"{v.width}x{v.height}")))
         self.fps.setCurrentIndex(max(0, self.fps.findData(v.fps)))
         self.overlay.setChecked(v.show_overlay)
+        self.use_video.setChecked(v.use_video)
+        self.b_own.setVisible(bool(self._others()))
         self.vfit.setCurrentIndex(max(0, self.vfit.findData(v.video_fit)))
         self._busy = False
+
+    def _others(self) -> list[str]:
+        """The video songs that show something else than their own video."""
+        st = self.state
+        return [t.uid for t in st.plan.tracks if (p := st.paths.get(t.song_id)) and is_video_file(p) and not shows_own_video(st.video, t.uid, p)]
+
+    def _all_own(self):
+        uids = set(self._others())
+
+        def fn(v):
+            v.use_video = True
+            v.assignments = {k: x for k, x in v.assignments.items() if k not in uids}
+        self.state.edit_video(fn)
+        self.window().statusBar().showMessage(f"{len(uids)} video song{'s show their own videos' if len(uids) != 1 else ' shows its own video'} now (Undo puts it back)", 6000)
 
     def _mode(self, btn, checked):
         if self._busy or not checked:

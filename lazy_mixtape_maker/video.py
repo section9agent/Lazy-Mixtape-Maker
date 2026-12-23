@@ -75,6 +75,15 @@ class VideoSettings:
         return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
 
 
+def shows_own_video(vs: VideoSettings, uid: str, path) -> bool:
+    """Is a song's own picture shown? Yes for every video file, unless you picked something else for that song
+    ("@auto": a visual that the app picks) or turned it off for the whole mix ("@video": this one still does)."""
+    if not path or not audio_io.is_video_file(path):
+        return False
+    own = vs.assignments.get(uid, "") if vs.mode == "per_song" else ""
+    return own == "@video" or (not own and vs.use_video)
+
+
 def load_from_session(session) -> VideoSettings:
     return VideoSettings.from_dict(session.extra.get("video"))
 
@@ -1782,8 +1791,7 @@ def build_mix_segments(plan: MixPlan, lib: dict, paths: dict, vs: VideoSettings,
         if isinstance(sid, str) and sid.startswith("@clip:"):
             # a clip follows the song's speed (and its place in the song), so a music video stays in sync with it
             seg.video, seg.vloop, seg.vcurve = sid[6:], True, slot.curve
-        elif vs.use_video and path and audio_io.is_video_file(path) and not (
-                vs.mode == "per_song" and vs.assignments.get(t.uid)):
+        elif shows_own_video(vs, t.uid, path):
             seg.video, seg.vcurve = path, slot.curve          # the song's own video follows its tempo changes
         segs.append(seg)
     return segs, wins

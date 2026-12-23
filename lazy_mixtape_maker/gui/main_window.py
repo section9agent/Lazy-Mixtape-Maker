@@ -655,7 +655,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         cur = songinfo.current_cover(st.session.extra, sid, path, self.tmp)
         dlg = SongInfoDialog(an.artist, an.title, cur, tags["artist"], tags["title"], fc, self,
                              f"Song {i + 1}: {Path(path).name if path else an.title}",
-                             str(self.settings.value("last_dir", "")))
+                             str(self.settings.value("last_dir", "")), duration=an.duration, tmp=self.tmp)
         if dlg.exec():
             v = dlg.values()
             st.edit_info(sid, v["artist"], v["title"], v["cover"])

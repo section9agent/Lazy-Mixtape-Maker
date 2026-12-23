@@ -7,8 +7,8 @@ An offline auto-DJ for your own music. Point it at a folder of songs and it work
 session, and export audio (WAV / MP3 320 / FLAC), an **MP4 video** with Shadertoy visuals, and a **DVD or Blu-ray**
 with a menu (50 styles) and a chapter for every song.
 
-Everything runs on your computer. Nothing is uploaded and no internet is needed (the only optional
-online feature is fetching a shader by its Shadertoy link; pasting its code works offline).
+Everything runs on your computer. Nothing is uploaded and no internet is needed (going online is optional:
+fetching a shader by its Shadertoy link, looking up a song's info, and checking for updates).
 
 Runs on **Windows, macOS and Linux**. Reads **mp3, wav, flac and m4a**, plus **video files** (mp4, mkv, mov, webm, avi, m4v) whose picture is used in video exports.
 

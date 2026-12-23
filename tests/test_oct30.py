@@ -57,13 +57,13 @@ def test_mix_can_switch_between_a_shader_and_the_songs_video(app, tmp_path):
     tab = w.inspector.vis_tab
     tab._refresh()
     datas = [tab.combo.itemData(i) for i in range(tab.combo.count())]
-    assert datas[:2] == ["@auto", "@video"] and tab.combo.currentData() == "@video"           # the video is what plays, and is listed
+    assert datas[:2] == ["@video", "@auto"] and tab.combo.currentData() == "@video"           # the video is what plays, and is listed
     assert _seg_videos(w)[vi] and _seg_videos(w)[vi].endswith(".mp4")
     shader = s.shaders.all()[1].id
     tab._assign(shader)                                                          # a shader instead of the video
     assert _seg_videos(w)[vi] is None and s.video.assignments[uid] == shader
     tab._refresh()
-    assert tab.combo.currentData() == shader and tab.combo.itemData(1) == "@video"
+    assert tab.combo.currentData() == shader and tab.combo.itemData(0) == "@video"
     tab._assign("@video")                                                        # and back
     assert uid not in s.video.assignments and _seg_videos(w)[vi].endswith(".mp4")
     s.undo()

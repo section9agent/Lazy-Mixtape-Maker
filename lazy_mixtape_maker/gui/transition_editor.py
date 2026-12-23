@@ -130,9 +130,6 @@ class TransitionsPanel(WhenSeen, QWidget):
         bl = QVBoxLayout(box)
         self.default = TransitionEditor()
         bl.addWidget(self.default)
-        self.use_video = QCheckBox("Use video files as the picture (instead of a visual)")
-        self.use_video.setToolTip("Songs that are video files show their own video, in time with the music.")
-        bl.addWidget(self.use_video)
         bl.addStretch(1)
         lay.addWidget(box, 1)
         self.sel_box = QGroupBox("Into the selected song")
@@ -154,7 +151,6 @@ class TransitionsPanel(WhenSeen, QWidget):
         self.default.changed.connect(lambda: None if self._busy else state.edit_video(
             lambda v: setattr(v, "transition", self.default.value())))
         self.own.changed.connect(self._own_changed)
-        self.use_video.toggled.connect(lambda c: None if self._busy else state.edit_video(lambda v: setattr(v, "use_video", c)))
         state.changed.connect(self.touch)
         state.selection.connect(self.touch)
         state.library_changed.connect(self.touch)
@@ -169,7 +165,6 @@ class TransitionsPanel(WhenSeen, QWidget):
         self._busy = True
         try:
             self.default.set_value(v.transition)
-            self.use_video.setChecked(v.use_video)
             uid = self._uid()
             self.sel_box.setEnabled(uid is not None)
             if uid is None:
