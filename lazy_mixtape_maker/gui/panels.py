@@ -661,6 +661,41 @@ class TrackVisualTab(_Tab):
         fitrow.addWidget(self.fit_label); fitrow.addWidget(self.fit, 1)
         lay.addLayout(fitrow)
         self.fit.activated.connect(self._choose_fit)
+        self.timing = QWidget()                       # (only for a clip: a song's own video is always in time)
+        tl = QVBoxLayout(self.timing)
+        tl.setContentsMargins(0, 0, 0, 0)
+        r1, r2 = QHBoxLayout(), QHBoxLayout()
+        self.offset = _spin(-1800, 1800, 0.05, 3, " s")
+        self.offset.setKeyboardTracking(False)
+        self.offset.setToolTip("When the clip starts, compared with the song. Minus: it starts earlier, which skips an intro "
+                               "that the song doesn't have. Plus: it starts later.")
+        r1.addWidget(QLabel("Video offset:")); r1.addWidget(self.offset, 1)
+        self.nudges = []
+        for ds, label in ((-1.0, "−1 s"), (-0.1, "−0.1"), (0.1, "+0.1"), (1.0, "+1 s")):
+            b = QPushButton(label)
+            b.setToolTip(f"Start the clip {abs(ds):g} s {'earlier' if ds < 0 else 'later'}")
+            b.setStyleSheet("padding-left:6px;padding-right:6px")
+            b.clicked.connect(lambda _=False, ds=ds: self._set_offset(self.offset.value() + ds))
+            r1.addWidget(b)
+            self.nudges.append(b)
+        self.b_sound = QPushButton("Line up by sound")
+        self.b_sound.setToolTip("Compare the clip's sound with the song and set the offset where they match")
+        self.b_all = QPushButton("Line up all clips")
+        self.b_all.setToolTip("Do this for every clip in the mix that has no offset yet")
+        self.b_zero = QPushButton("Reset")
+        self.b_zero.setToolTip("Start the clip together with the song")
+        for b in (self.b_sound, self.b_all, self.b_zero):
+            r2.addWidget(b)
+        r2.addStretch(1)
+        self.where = QLabel()
+        self.where.setWordWrap(True); self.where.setStyleSheet("color:#8b93a1")
+        tl.addLayout(r1); tl.addLayout(r2); tl.addWidget(self.where)
+        lay.addWidget(self.timing)
+        self._sound_notes: dict[tuple, str] = {}      # (track uid, clip) -> what the last comparison said
+        self.offset.valueChanged.connect(self._set_offset)
+        self.b_sound.clicked.connect(lambda: self._line_up([self._clip_of(self.idx())]))
+        self.b_all.clicked.connect(self._line_up_all)
+        self.b_zero.clicked.connect(lambda: self._set_offset(0.0))
         from .fit import FitImage
         self.pic = FitImage(QSize(320, 180))          # (as big as there's room for, up to 480 x 270)
         self.pic.setMaximumSize(QSize(480, 270))
@@ -710,6 +745,8 @@ class TrackVisualTab(_Tab):
         t = self.state.selected_track()
         self._shown = None
         self.combo.setEnabled(t is not None)
+        if t is None:
+            self.timing.hide()
         path = self.state.paths.get(t.song_id) if t is not None else None
         remembered = self.state.video.clips.get(t.uid) if t is not None else None
         cur = self._resolved()[self.idx()] if t is not None and self.idx() < len(self._resolved()) else ""
@@ -745,6 +782,14 @@ class TrackVisualTab(_Tab):
             return
         res = self._resolved()
         sid = res[self.idx()] if self.idx() < len(res) else ""
+        self.timing.setVisible(str(sid).startswith("@clip:"))
+        if self.timing.isVisibleTo(self):
+            off = float(self.state.video.offsets.get(t.uid, 0.0))
+            self.offset.blockSignals(True); self.offset.setValue(off); self.offset.blockSignals(False)
+            self.b_zero.setEnabled(off != 0)
+            words = (f"The clip starts {abs(off):.2f} s {'before' if off < 0 else 'after'} the song." if off else
+                     "The clip starts together with the song.")
+            self.where.setText(words + " " + self._sound_notes.get((t.uid, sid[6:]), ""))
         self.head.setText(f"Visual while <b>{self.state.lib[t.song_id].title}</b> plays")
         self.combo.blockSignals(True)
         self.combo.setCurrentIndex(max(0, self.combo.findData("@video" if own_video else sid if mine not in ("", "@auto") else "@auto")))
@@ -890,7 +935,9 @@ class TrackVisualTab(_Tab):
         if target is None or not on_screen(self):
             return
         self._live_k += 1
-        self._worker.submit(self._job(target, time.monotonic() - self._live_t0, self._live_k, self._clock(),
+        c = self._clip_of(self.idx()) if target[0] == "clip" else None        # (a clip: from where the song begins)
+        begin = c[2] - self.state.video.offsets.get(c[0], 0.0) if c else 0.0
+        self._worker.submit(self._job(target, begin + time.monotonic() - self._live_t0, self._live_k, self._clock(),
                                       self._fit_now()),
                             "live")
 
@@ -928,6 +975,80 @@ class TrackVisualTab(_Tab):
                                            "Video clips (*.mp4 *.mkv *.mov *.webm *.avi *.m4v)")
         if p:
             self._assign("@clip:" + p)
+            self._line_up([self._clip_of(self.idx())], quiet=True)
+
+    # ------------------------------------------------------------------ a clip's timing
+    def _clip_of(self, i):
+        """(track uid, song file, from, to, clip file) if song i shows a clip, else None."""
+        res, tracks = self._resolved(), self.state.plan.tracks
+        if not (0 <= i < len(tracks) and i < len(res) and str(res[i]).startswith("@clip:")):
+            return None
+        t = tracks[i]
+        path = self.state.paths.get(t.song_id)
+        return (t.uid, path, t.src_start, t.src_end, res[i][6:]) if path else None
+
+    def _set_offset(self, s):
+        t = self.state.selected_track()
+        c = self._clip_of(self.idx())
+        s = round(max(-1800.0, min(1800.0, float(s))), 3)
+        if self._busy or c is None or abs(s - self.state.video.offsets.get(t.uid, 0.0)) < 1e-6:
+            return
+        self._sound_notes.pop((c[0], c[4]), None)
+        self.state.edit_video(lambda v: v.offsets.__setitem__(t.uid, s))
+
+    def _line_up_all(self):
+        todo = [c for i in range(len(self.state.plan.tracks)) if (c := self._clip_of(i)) and c[0] not in self.state.video.offsets]
+        if not todo:
+            self.where.setText("Every clip has an offset already. Use “Line up by sound” to do this one again.")
+            return
+        self._line_up(todo)
+
+    def _line_up(self, todo, quiet=False):
+        """Set the offsets of these clips by comparing their sound with their songs'. quiet: a clip you just picked, which
+        is often no video of the song, so no match is no news."""
+        todo = [c for c in todo if c]
+        win = self.window()
+        if not todo or not hasattr(win, "run_task"):
+            return
+        single = len(todo) == 1
+
+        def job(cb, cancel):
+            from .. import videosync
+            from ..video import Cancelled
+            out = []
+            for k, (uid, song, a, b, clip) in enumerate(todo):
+                if cancel():
+                    raise Cancelled("Cancelled")
+                name = "" if single else f"{k + 1} of {len(todo)}: {Path(clip).name}\n"
+                try:
+                    r = videosync.song_offset(song, a, b, clip, lambda m, f, k=k, name=name: cb(name + m, (k + f) / len(todo)))
+                except Exception:  # noqa: BLE001 - one unreadable file doesn't stop the others
+                    r = videosync.SyncResult(0.0, 0.0, "", False)
+                out.append((uid, clip, r))
+            return out
+
+        def done(res):
+            now = {c[0]: c[4] for i in range(len(self.state.plan.tracks)) if (c := self._clip_of(i))}
+            good = {}
+            for uid, clip, r in res:
+                if now.get(uid) != clip:                       # (changed meanwhile)
+                    continue
+                if r.found and r.confidence >= 0.3:
+                    good[uid] = r.offset
+                    self._sound_notes[(uid, clip)] = "Lined up by sound."
+                elif not quiet:
+                    self._sound_notes[(uid, clip)] = ("Its sound doesn't match the song, so the offset wasn't changed. Set it by hand, "
+                                                      "with Preview video open.")
+            if good:
+                self.state.edit_video(lambda v: v.offsets.update(good))
+            else:
+                self.refresh()
+            if not single:
+                left = len(res) - len(good)
+                win.statusBar().showMessage(f"Lined up {len(good)} of {len(res)} clips by sound."
+                                            + (f" {left} didn't match the song; set those by hand." if left else ""), 12000)
+
+        win.run_task("Lining the clip up with the song…" if single else "Lining the clips up with their songs…", job, done)
 
     def _choose(self, _):
         if self._busy or self.idx() < 0:
@@ -961,6 +1082,8 @@ class TrackVisualTab(_Tab):
             else:
                 v.assignments[uids[i]] = sid
                 if str(sid).startswith("@clip:"):
+                    if v.clips.get(uids[i]) != sid[6:]:
+                        v.offsets.pop(uids[i], None)      # (another clip: its own timing)
                     v.clips[uids[i]] = sid[6:]
         self.state.edit_video(fn)
 

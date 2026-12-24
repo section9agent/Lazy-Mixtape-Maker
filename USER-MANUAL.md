@@ -211,7 +211,7 @@ Drag songs in the **Songs in the mix** list, or use the bold **up / down arrow**
 Pick the visual for the selected song (used in video export). See [Making a video](#10-making-a-video).
 
 - A song that is a **video file** shows **▶ This song's own video** unless you pick something else. Pick **✦ Let the app choose a visual** to give it a visual instead.
-- The list starts with **✦ Let the app choose** (showing what it picked). Anything else in the list is your choice for this song: **New mix** and **Generate mix** keep it on the song (as they do its video clip and **Video shape**), and only the songs left to the app get new visuals. Pick **✦ Let the app choose** to hand a song back to the app.
+- The list starts with **✦ Let the app choose** (showing what it picked). Anything else in the list is your choice for this song: **New mix** and **Generate mix** keep it on the song (as they do its video clip, **Video offset** and **Video shape**), and only the songs left to the app get new visuals. Pick **✦ Let the app choose** to hand a song back to the app.
 - The picture shows the visual, or a frame a second into a video clip (or into the song's own video).
 - **▶ Live preview** plays it: the visual moving on its own (no transitions, at a small size), or the clip running. **❚❚ Stop preview** stops it; it also stops when you leave the tab.
 
@@ -369,6 +369,15 @@ Making a disc needs free space for the image and, while it's being made, for the
 ### Video files in a mix
 
 Add video files (mp4, mkv, mov, webm, avi, m4v) like any song. Their sound is mixed and beat-matched as usual (and split into stems: the app takes the sound out for the stem engine), and **in the exported video the file's own picture is shown instead of a visual**, following the same tempo changes as the sound. Songs that are plain audio keep getting visuals, so you can mix both kinds. This is the default for every video file, whichever way the visuals of the other songs are chosen. In the **Visuals** tab, **Video songs show their own video** turns it off for the whole mix, and **Own video for every video song** (there when some of them show something else) switches them all back. In the **Visual** tab, the list of a video song starts with **▶ This song's own video**: pick any visual, or **✦ Let the app choose a visual**, to show that instead of the video, and pick **▶ This song's own video** to switch back (this also works for one song when it's off for the mix). A clip you chose with **Use a video clip…** is remembered the same way (**▶ Video clip: …**), so you can try a visual and go back. In the **Visual** tab, **Use a video clip…** shows any video file (looped) while a song plays. The clip plays at the song's speed in the mix and from the song's own place in time (a clip at 1:00 when the song is at 1:00), the way a video song's own picture does, so a music video of the song stays in sync with it even when the mix speeds it up or slows it down.
+
+**Video offset: getting a clip in time.** Many music videos have an intro that the song file doesn't, so the picture runs late. When a song shows a clip, its **Visual** tab has:
+
+- **Line up by sound**: compares the clip's sound with the song and sets the offset where they match. This also happens by itself when you pick a clip with **Use a video clip…**. If the sounds don't match (a silent clip, a live version, a VJ loop), the offset stays as it was.
+- **Line up all clips**: the same for every clip in the mix that has no offset yet. Ones you've already set aren't touched.
+- **Video offset**: when the clip starts, compared with the song, in seconds. **Minus** starts it earlier (skipping an intro); **plus** starts it later. Type a number, or use the **−1 s**, **−0.1**, **+0.1** and **+1 s** buttons. Keep **Preview video** open and playing while you do: the picture moves straight away.
+- **Reset**: the clip starts together with the song again.
+
+If the clip starts later than the song, or ends before it, it repeats to fill the gap. The offset is saved in the project, stays on the song through a new mix, and can be undone. Picking another clip starts from zero. A song that shows its **own** video has no offset: its picture and sound are always together.
 
 **Videos of another shape.** A video file that isn't the shape of your video (a phone video filmed upright, a square one, an old 4:3 TV recording, an ultra-wide 21:9 film) can be shown two ways:
 

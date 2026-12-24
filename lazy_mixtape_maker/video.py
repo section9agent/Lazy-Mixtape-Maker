@@ -47,6 +47,8 @@ class VideoSettings:
     auto_picks: dict[str, str] = field(default_factory=dict)    # track uid -> the app's pick, kept as it was when
                                                                 # you switched to "I choose per song" (a new mix re-picks)
     clips: dict[str, str] = field(default_factory=dict)         # track uid -> the video clip last chosen for it (to switch back to)
+    offsets: dict[str, float] = field(default_factory=dict)     # track uid -> where in the song (seconds of its file) that
+                                                                # clip begins: + later, - it has an intro to skip
     width: int = 1280
     height: int = 720
     fps: int = 30
@@ -184,7 +186,7 @@ def carry_choices(vs: VideoSettings, old_plan: MixPlan, new_plan: MixPlan) -> No
     for t in new_plan.tracks:
         if t.uid not in old_uids and by_song.get(t.song_id):
             new_of[by_song[t.song_id].pop(0)] = t.uid
-    for name in ("assignments", "clips", "fits", "transitions"):
+    for name in ("assignments", "clips", "offsets", "fits", "transitions"):
         d = getattr(vs, name)
         setattr(vs, name, {new_of[k]: v for k, v in d.items() if k in new_of})
     vs.auto_picks = {}
@@ -1219,6 +1221,7 @@ class Segment:
     video: str | None = None     # a video file supplies the picture instead of the visual
     vstart: float = 0.0          # video time at `start` (when vcurve is not given)
     vcurve: object = None        # tempo curve of the song (mixes): video time = vcurve.src_time(t - start)
+    voffset: float = 0.0         # with vcurve: the song's time where the video begins (a clip put on a song)
     vspeed: float = 1.0          # playback speed of the video (studio clips)
     vloop: bool = False          # loop a clip that is shorter than its segment
     vfit: str = "blur"           # how a video of another shape fits the frame (see fit_filter)
@@ -1230,7 +1233,7 @@ class Segment:
 
     def video_time(self, t: float) -> float:
         if self.vcurve is not None:
-            return float(self.vcurve.src_time(max(0.0, t - self.start)))
+            return float(self.vcurve.src_time(max(0.0, t - self.start))) - self.voffset
         return self.vstart + (t - self.start) * self.vspeed
 
 
@@ -1763,6 +1766,7 @@ def build_mix_segments(plan: MixPlan, lib: dict, paths: dict, vs: VideoSettings,
         if isinstance(sid, str) and sid.startswith("@clip:"):
             # a clip follows the song's speed (and its place in the song), so a music video stays in sync with it
             seg.video, seg.vloop, seg.vcurve = sid[6:], True, slot.curve
+            seg.voffset = float(vs.offsets.get(t.uid, 0.0))
         elif shows_own_video(vs, t.uid, path):
             seg.video, seg.vcurve = path, slot.curve          # the song's own video follows its tempo changes
         segs.append(seg)

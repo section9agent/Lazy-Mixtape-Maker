@@ -31,12 +31,13 @@ def _features(x: np.ndarray, hop: int, win: int, bands: int = 16) -> np.ndarray:
     if len(x) < win + hop * 8:
         return np.zeros((8, 2 * bands))
     frames = np.lib.stride_tricks.sliding_window_view(x, win)[::hop]
-    spec = np.abs(np.fft.rfft(frames * np.hanning(win), axis=1))
-    edges = np.unique(np.geomspace(3, spec.shape[1], bands + 1).astype(int))
-    cols = []
-    for lo, hi in zip(edges[:-1], edges[1:]):
-        cols.append(np.log1p(30.0 * spec[:, lo:max(hi, lo + 1)].mean(axis=1) / (win / 64)))
-    level = np.stack(cols, axis=1)
+    edges = np.unique(np.geomspace(3, win // 2 + 1, bands + 1).astype(int))
+    level = []
+    for i in range(0, len(frames), 8192):                 # (a bit at a time: a long video needs little memory)
+        spec = np.abs(np.fft.rfft(frames[i:i + 8192] * np.hanning(win), axis=1))
+        level.append(np.stack([np.log1p(30.0 * spec[:, lo:max(hi, lo + 1)].mean(axis=1) / (win / 64))
+                               for lo, hi in zip(edges[:-1], edges[1:])], axis=1))
+    level = np.concatenate(level)
     flux = np.maximum(0.0, np.diff(level, axis=0, prepend=level[:1]))
     return np.concatenate([level, 1.5 * flux], axis=1)
 
@@ -70,7 +71,18 @@ def _xcorr(a: np.ndarray, b: np.ndarray):
     return lags, corr / np.sqrt(ea * eb + 1e-9), ov
 
 
-def estimate_offset(music_path, t0: float, t1: float, clip_path, progress=None) -> SyncResult:
+LONG_CLIP = 720.0       # (of a music video with a story around the song)
+
+
+def song_offset(song_path, src_start: float, src_end: float, clip_path, progress=None) -> SyncResult:
+    """Where in the song (in the file's own seconds, + = later) does the clip's first frame belong? Negative for a
+    music video with an intro before the song."""
+    r = estimate_offset(song_path, src_start, src_end, clip_path, progress, LONG_CLIP)
+    r.offset = round(src_start + r.offset, 3) if r.found else 0.0
+    return r
+
+
+def estimate_offset(music_path, t0: float, t1: float, clip_path, progress=None, max_clip: float = MAX_CLIP) -> SyncResult:
     """Where (relative to t0) does the clip have to start so that its sound lines up with the music of t0..t1?"""
     say = progress or (lambda m, f: None)
     say("reading the music…", 0.05)
@@ -78,7 +90,7 @@ def estimate_offset(music_path, t0: float, t1: float, clip_path, progress=None) 
     music = audio_io.decode(music_path, sr=SR, channels=1, start=max(0.0, t0), duration=dur)[0]
     say("reading the video's sound…", 0.25)
     try:
-        clip = audio_io.decode(clip_path, sr=SR, channels=1, duration=MAX_CLIP)[0]
+        clip = audio_io.decode(clip_path, sr=SR, channels=1, duration=max_clip)[0]
     except audio_io.AudioError:
         clip = np.zeros(0, np.float32)
     if len(clip) < SR or float(np.abs(clip).max()) < 1e-4:
@@ -101,6 +113,11 @@ def estimate_offset(music_path, t0: float, t1: float, clip_path, progress=None) 
 
     # fine pass: a 2 ms envelope, within +-60 ms of the coarse answer
     hop2, win2 = 16, 256
+    cut = 0                                               # (a long video: only the part that goes with the music)
+    if len(clip) > MAX_CLIP * SR:
+        cut = max(0, int(-coarse * SR) - SR)
+        clip = clip[cut:cut + len(music) + 2 * SR]
+        coarse += cut / SR
     fa2, fb2 = _norm(_features(music, hop2, win2), 128), _norm(_features(clip, hop2, win2), 128)
     lags2, scores2, ov2 = _xcorr(fa2, fb2)
     near = np.abs(lags2 * hop2 / SR - coarse) <= 0.06
@@ -109,6 +126,7 @@ def estimate_offset(music_path, t0: float, t1: float, clip_path, progress=None) 
         offset = float(lags2[int(np.argmax(s2))] * hop2 / SR)
     else:
         offset = float(coarse)
+    offset -= cut / SR
 
     valid = sc[ok]
     med, sd = float(np.median(valid)), float(valid.std()) + 1e-9
