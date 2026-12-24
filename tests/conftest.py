@@ -22,6 +22,11 @@ def _stop_leftover_drawing_threads():
             pass
 
 
+def ascii_only(t: str) -> str:
+    """(Windows' console there can't print every letter.)"""
+    return t.encode("ascii", "backslashreplace").decode()
+
+
 def pytest_runtest_logreport(report):
     """On GitHub Actions, turn each failed test into an annotation so the reason is visible on the run's page."""
     import os
@@ -29,7 +34,7 @@ def pytest_runtest_logreport(report):
         return
     text = str(report.longreprtext)[-2500:]
     text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-    print(f"\n::error title=FAILED {report.nodeid} ({report.when})::{text}", flush=True)
+    print(ascii_only(f"\n::error title=FAILED {report.nodeid} ({report.when})::{text}"), flush=True)
 
 
 @pytest.fixture(autouse=True)

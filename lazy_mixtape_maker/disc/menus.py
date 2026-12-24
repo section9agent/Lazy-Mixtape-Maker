@@ -414,7 +414,9 @@ def load_fonts() -> None:
     from PySide6.QtGui import QFontDatabase, QGuiApplication
     if QGuiApplication.instance() is None:       # (from the command line)
         import os
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import sys
+        if sys.platform != "win32":              # (on Windows only the usual way knows the fonts for Korean and the like)
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         load_fonts.app = QGuiApplication([])     # type: ignore[attr-defined]
     for f in sorted((assets() / "fonts").glob("*.ttf")):
         n = QFontDatabase.addApplicationFont(str(f))

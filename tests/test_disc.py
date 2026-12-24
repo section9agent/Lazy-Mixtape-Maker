@@ -341,7 +341,7 @@ def test_long_titles_are_shown_in_full(app, count):
                 parts, box, size, _ = m._parts(it)
                 x, y, w, h = it.box
                 assert box.right() <= x + w + 12 and box.top() >= y - 14 and box.bottom() <= y + h + 14, (key, it.to, box, it.box)
-                words = [p for p in parts[1:] if not p[0].isEmpty()]
+                words = parts[1:]                                               # (empty where the computer has no font for them)
                 lines = sorted({round(p[2], 1) for p in words})
                 assert len(lines) == len(it.lines)
                 if len(lines) > 1:
@@ -350,6 +350,18 @@ def test_long_titles_are_shown_in_full(app, count):
                     bar = m._bar_of(it, box).boundingRect()
                     assert bar.top() < lines[0] < lines[-1] < bar.bottom() + size * .3, (key, it.to)    # one bar behind them all
         assert seen == count, key
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="about Windows' own fonts")
+def test_windows_draws_every_language_on_a_menu():
+    """The way the app draws, which isn't the way of the other tests ("offscreen" has no other fonts)."""
+    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+    code = ("from lazy_mixtape_maker.disc import menus\n"
+            "for t in ('\\ubd88\\ud0c0', '\\u591c\\u306b', '\\u6708\\u4eae'):\n"
+            "    path, w = menus._words(t, menus.STYLES['vhs'].item, 50)\n"
+            "    assert w > 40 and path.boundingRect().width() > 40, (ascii(t), w)\n")
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=Path(__file__).parent.parent, timeout=120)
+    assert r.returncode == 0, r.stderr
 
 
 def test_a_song_that_is_too_long_puts_the_artist_above_the_title(app):
