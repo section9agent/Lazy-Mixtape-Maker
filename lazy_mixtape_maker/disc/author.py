@@ -191,7 +191,7 @@ def fat32(folder) -> bool:
             ok = ctypes.windll.kernel32.GetVolumeInformationW(folder.anchor, None, 0, None, None, None, name, 64)
             return bool(ok) and name.value.upper() in ("FAT", "FAT32")
         if sys.platform == "darwin":
-            out = subprocess.run(["mount"], capture_output=True, text=True, timeout=5).stdout
+            out = subprocess.run(["mount"], capture_output=True, text=True, errors="replace", timeout=5).stdout
             rows = [(x.split(" on ", 1)[1].rsplit(" (", 1)) for x in out.splitlines() if " on " in x and " (" in x]
             rows = [(where, what.split(",")[0]) for where, what in rows]
         else:

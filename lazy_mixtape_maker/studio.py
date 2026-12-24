@@ -344,7 +344,7 @@ def import_cue_file(path) -> list[dict]:
 # ------------------------------------------------------------------ audio helpers
 def probe_duration(path) -> float:
     err = subprocess.run([audio_io.ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path)],
-                         capture_output=True, text=True, **audio_io._no_window()).stderr
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", **audio_io._no_window()).stderr
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
 

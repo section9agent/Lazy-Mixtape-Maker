@@ -41,7 +41,7 @@ def video_size(path) -> tuple[int, int] | None:
     if key in _SIZES:
         return _SIZES[key]
     try:
-        err = subprocess.run([ffmpeg(), "-hide_banner", "-nostdin", "-i", key], capture_output=True, text=True,
+        err = subprocess.run([ffmpeg(), "-hide_banner", "-nostdin", "-i", key], capture_output=True, text=True, encoding="utf-8", errors="replace",
                              timeout=30, **_no_window()).stderr
     except (OSError, subprocess.SubprocessError):
         return None

@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -19,6 +20,7 @@ import numpy as np
 from . import audio_io, gpu, prefs
 from .analysis import SongAnalysis
 from .audio_io import SR
+from .lettering import Lettering
 from .plan import MixPlan, timeline
 from .transitions import KIND as _KIND, GL_ID, GLSL as _TRANS_GLSL, TransitionParams, ease as _ease, resolve as _resolve_transition
 from .visuals import BUILTIN, Shader, ShaderError, ShaderLibrary, VERTEX, compile_program, make_context, sampler_type
@@ -197,34 +199,6 @@ def resolve_assignments(plan: MixPlan, lib: dict[str, SongAnalysis], vs: VideoSe
 
 
 # ------------------------------------------------------------------ cover-art card
-_FONT_BOLD = ["segoeuib.ttf", "arialbd.ttf", "Arial Bold.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf",
-              "NotoSans-Bold.ttf", "Helvetica.ttc"]
-_FONT_REG = ["segoeui.ttf", "arial.ttf", "Arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf",
-             "NotoSans-Regular.ttf", "Helvetica.ttc"]
-
-
-def _font(names, size):
-    from PIL import ImageFont
-
-    for n in names:
-        try:
-            return ImageFont.truetype(n, size)
-        except Exception:  # noqa: BLE001
-            continue
-    try:
-        return ImageFont.load_default(size=size)
-    except TypeError:  # very old Pillow
-        return ImageFont.load_default()
-
-
-def _ellipsize(draw, text, font, max_w):
-    if draw.textlength(text, font=font) <= max_w:
-        return text
-    while len(text) > 1 and draw.textlength(text + "…", font=font) > max_w:
-        text = text[:-1]
-    return text.rstrip() + "…"
-
-
 def _placeholder_cover(seed_text: str, size: int):
     from PIL import Image, ImageDraw
 
@@ -238,10 +212,9 @@ def _placeholder_cover(seed_text: str, size: int):
             k = (x + y) / (2 * size)
             px[x, y] = tuple(int(a + (b - a) * k) for a, b in zip(c1, c2))
     d = ImageDraw.Draw(img)
-    f = _font(_FONT_BOLD, int(size * 0.5))
-    ch = (seed_text.strip()[:1] or "♪").upper()
-    w = d.textlength(ch, font=f)
-    d.text(((size - w) / 2, size * 0.16), ch, font=f, fill=(255, 255, 255))
+    f = Lettering(int(size * 0.5), bold=True)
+    ch = (unicodedata.normalize("NFC", seed_text.strip())[:1] or "♪").upper()
+    f.draw(d, ((size - f.width(ch)) / 2, size * 0.16), ch, (255, 255, 255))
     return img
 
 
@@ -251,12 +224,11 @@ def make_card(artist: str, title: str, cover_path: str | None, frame_h: int, max
 
     s = frame_h / 720.0
     pad, cover = int(14 * s), int(92 * s)
-    f_title, f_artist = _font(_FONT_BOLD, int(27 * s)), _font(_FONT_REG, int(20 * s))
-    probe = ImageDraw.Draw(Image.new("RGB", (4, 4)))
+    f_title, f_artist = Lettering(int(27 * s), bold=True), Lettering(int(20 * s))
     text_w_max = max(int(160 * s), max_w - cover - 3 * pad)
-    title = _ellipsize(probe, title or "Unknown title", f_title, text_w_max)
-    artist = _ellipsize(probe, artist, f_artist, text_w_max) if artist else ""
-    tw = max(probe.textlength(title, font=f_title), probe.textlength(artist, font=f_artist) if artist else 0)
+    title = f_title.fit(title or "Unknown title", text_w_max)
+    artist = f_artist.fit(artist, text_w_max) if artist else ""
+    tw = max(f_title.width(title), f_artist.width(artist) if artist else 0)
     w, h = int(cover + 3 * pad + tw), cover + 2 * pad
     card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(card)
@@ -277,10 +249,10 @@ def make_card(artist: str, title: str, cover_path: str | None, frame_h: int, max
     card.paste(art, (pad, pad), mask)
     tx = pad + cover + pad
     if artist:
-        d.text((tx, pad + int(10 * s)), title, font=f_title, fill=(255, 255, 255, 255))
-        d.text((tx, pad + int(10 * s) + int(38 * s)), artist, font=f_artist, fill=(215, 215, 225, 255))
+        f_title.draw(d, (tx, pad + int(10 * s)), title, (255, 255, 255, 255))
+        f_artist.draw(d, (tx, pad + int(10 * s) + int(38 * s)), artist, (215, 215, 225, 255))
     else:
-        d.text((tx, pad + cover / 2 - int(17 * s)), title, font=f_title, fill=(255, 255, 255, 255))
+        f_title.draw(d, (tx, pad + cover / 2 - int(17 * s)), title, (255, 255, 255, 255))
     return card
 
 

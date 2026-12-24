@@ -1,22 +1,26 @@
-# Lazy Mixtape Maker 7.3
+# Lazy Mixtape Maker 7.3.1
 
-Every song in the mix now really plays at the same volume, from start to finish. Your projects work as before, and get this the next time you play or export them. There's no need to make the mix again.
+Fixes video export for mixes with Korean, Japanese or Chinese titles. It also has everything from 7.2 and 7.3, so you can go straight to this one. Your projects work as before.
 
-## A level mix
-The volume is now worked out the way LUFS Lab does it:
-- **A proper measurement.** Songs were measured in mono, which makes wide, reverby music seem quieter than it is, so it was turned up too far. They're now measured in full stereo, on just the part that plays, and set to -14 LUFS.
-- **Level inside songs too.** A song with a very quiet intro and a loud ending can't be fixed with one volume setting. The volume is now ridden slowly along the way: long quiet stretches come up, loud ones come down a little. It looks at several seconds at a time, so beats and drops keep their punch, and fades still fade.
+## Fixed: "expected string or bytes-like object, got 'NoneType'"
+On Windows, exporting a video (or audio + video) stopped with this error when one of the video files had certain letters in its name or info: Korean, Japanese, Chinese, emoji, or even a curly ” quote. Any letters work now.
 
-Tested on 37 songs of a real 227-song mix: they went from 3.8 dB apart to 1.5 dB apart, and the mix stays within 3 dB of its usual level 96% of the time (it was 84%).
+## Korean, Japanese and Chinese titles in the video
+The card with the cover, title and artist showed empty boxes instead of these letters. Each letter is now drawn with a font that has it: Korean, Japanese, Chinese (simplified and traditional), and symbols like ★ and ♪. The fonts are the ones already on your computer. An emoji that no font there can draw is left out.
 
-## Settings
-In **Project settings** and **Generate mix**:
-- **Even out the volume:** Gentle, Medium (the default), Strong, or only the same volume for every song.
-- **Loudness:** how loud every song is, -14 LUFS unless you change it.
+## A level mix (from 7.3)
+Every song now really plays at the same volume, from start to finish, worked out the way LUFS Lab does it:
+- **A proper measurement.** Songs are measured in full stereo, on just the part that plays, and set to -14 LUFS.
+- **Level inside songs too.** Long quiet stretches come up and loud ones come down a little. Beats and drops keep their punch, and fades still fade.
+- **Your choice.** **Project settings** and **Generate mix** have **Even out the volume** (Gentle, Medium, Strong, or only the same volume for every song) and **Loudness**.
 
-On the command line: `lmm mix --leveling strong --lufs -14`.
+You don't have to make the mix again: a project gets this the next time you play or export it. The first time, its songs are measured, which takes a second or so each.
 
-The first time you play or export a project, its songs are measured, which takes a second or so each. It's remembered after that.
+## Find info online (from 7.2)
+**Song info…** can search Apple Music's and Deezer's catalogues for the artist, title and cover. Pick the right match and press **Use this**. Only the artist and title in the boxes are sent, and only when you press the button.
+
+## Video songs show their own video (from 7.2)
+A song that is a video file shows its own picture by default. To change that, use the song's **Visual** tab, or the switch **Video songs show their own video** in the **Visuals** tab.
 
 ## Downloads
 - **Windows, macOS, Linux:** the standard app.

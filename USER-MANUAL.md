@@ -303,7 +303,7 @@ Along with the audio, a **.cue** file and a plain-text **track list** are saved 
 | **DVD** | A disc image with a menu and a chapter for every song: see [Making a DVD or a Blu-ray](#making-a-dvd-or-a-blu-ray) |
 | **Blu-ray** | The same, in high definition |
 
-In all three, visuals blend into each other exactly as the music does, and the current song's **cover art, artist and title** appear in the lower-left corner.
+In all three, visuals blend into each other exactly as the music does, and the current song's **cover art, artist and title** appear in the lower-left corner. Titles in any language work, Korean, Japanese and Chinese included; the letters come from the fonts on your computer.
 
 **Export mix + video** (Ctrl+Alt+E) saves the audio (with its cue sheet) and an MP4 together. The mix is rendered only once.
 

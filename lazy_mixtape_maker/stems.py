@@ -89,7 +89,7 @@ def set_engine_python(path: str) -> None:
     """Use the stem engine installed in the Python at `path` (remembered)."""
     if not Path(path).exists():
         raise StemsError(f"{path} doesn't exist.")
-    r = subprocess.run([path, "-c", "import audio_separator"], capture_output=True, text=True)
+    r = subprocess.run([path, "-c", "import audio_separator"], capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         raise StemsError(f"That Python doesn't have audio-separator installed.\n{INSTALL_HINT}")
     prefs.set("stems_python", str(path))
