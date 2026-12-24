@@ -108,6 +108,9 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         s.selection.connect(self._on_selection)
         s.library_changed.connect(self._on_changed)
         s.library_changed.connect(self._name_stems)
+        from ..levels import Warmer
+        self.levels = Warmer()                         # (measures the songs' loudness ahead of time)
+        s.library_changed.connect(lambda: self.levels.want([(t.song_id, s.paths.get(t.song_id, "")) for t in s.plan.tracks]))
         s.title_changed.connect(self._update_title)
         self._on_changed()
         self._update_title()
@@ -1276,6 +1279,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         if vp is not None:
             vp.close()
             vp._shutdown()
+        self.levels.stop()
         self.library.shutdown()
         self.inspector.vis_tab.shutdown()
         self._player.close()

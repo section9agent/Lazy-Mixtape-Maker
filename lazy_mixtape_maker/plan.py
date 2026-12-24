@@ -104,7 +104,9 @@ class MixSettings:
     order: str = "auto"                # "auto" or "given"
     transition_style: str = "auto"     # auto | eq_swap | crossfade | cut | stem_blend (falls back without stems)
     use_effects: bool = True
-    track_lufs: float = -16.0          # per-song loudness target before the master limiter
+    track_lufs: float = -16.0          # what gain_db is worked out for (the mix itself: see levels.py)
+    level_lufs: float = -14.0          # how loud every song is in the mix (true stereo LUFS of the part that plays)
+    leveling: str = "medium"           # evening out the quiet and loud stretches of a song: off | gentle | medium | strong
     seed: int = 0
     shuffle: int = 0                   # set by "New mix": picks a different (still smooth) song order; 0 = the best one
     cue_point: str = "start"           # where the cue sheet marks each track: start | middle | end
@@ -513,6 +515,12 @@ def _plan_tempos(plan: MixPlan, songs: list[SongAnalysis]) -> list[bool]:
     return out
 
 
+def base_gain_db(s: MixSettings, an: SongAnalysis) -> float:
+    """The volume a song gets from its (rough) loudness in the analysis. The mix uses levels.py's measurement instead,
+    and this only where that can't be made; a track whose gain_db differs from this is played that much louder."""
+    return float(np.clip(s.track_lufs - an.loudness_lufs, -20, 15))
+
+
 def recompute(plan: MixPlan, lib: dict[str, SongAnalysis], regen_effects: bool = True) -> MixPlan:
     """Refresh everything derived from the track order: tempos, per-track
     speed/pitch/gain, default bounds, transitions and AI effects. User edits are kept."""
@@ -541,7 +549,7 @@ def recompute(plan: MixPlan, lib: dict[str, SongAnalysis], regen_effects: bool =
                     best = (c, p)
             t.pitch = best[1]
         prev = ((an.key_tonic + t.pitch) % 12, an.key_mode)
-        t.gain_db = float(np.clip(s.track_lufs - an.loudness_lufs, -20, 15))   # every song at the same loudness
+        t.gain_db = base_gain_db(s, an)
         if t.auto_bounds:
             t.src_start, t.src_end = default_bounds(an, s, t.rate)
 

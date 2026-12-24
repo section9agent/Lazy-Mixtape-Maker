@@ -60,6 +60,18 @@ class GenerateDialog(QDialog):
         form.addRow("Tempo", self.tempo)
         form.addRow("Cue sheet marks", self.cue)
         form.addRow("Biggest tempo change", self.stretch)
+        from ..levels import LABELS
+        self.level = QComboBox()
+        for k, v in LABELS.items():
+            self.level.addItem(v, k)
+        self.level.setCurrentIndex(max(0, self.level.findData(settings.leveling)))
+        self.level.setToolTip("Every song is brought to the same loudness, measured the way LUFS Lab does. The volume can also "
+                              "be ridden slowly inside each song, so quiet intros and breaks don't sink away. Beats and drops keep their punch.")
+        self.lufs = QDoubleSpinBox(); self.lufs.setRange(-23, -9); self.lufs.setDecimals(1); self.lufs.setSingleStep(.5)
+        self.lufs.setSuffix(" LUFS"); self.lufs.setValue(settings.level_lufs)
+        self.lufs.setToolTip("How loud every song is. -14 is what streaming services use; louder makes the limiter work harder.")
+        form.addRow("Even out the volume", self.level)
+        form.addRow("Loudness", self.lufs)
         lay.addLayout(form)
         for w in (self.order, self.key, self.fx):
             lay.addWidget(w)
@@ -106,6 +118,7 @@ class GenerateDialog(QDialog):
         s.cue_point = self.cue.currentData()
         s.use_effects = self.fx.isChecked()
         s.max_tempo_stretch = self.stretch.value() / 100.0
+        s.leveling, s.level_lufs = self.level.currentData(), float(self.lufs.value())
         return s
 
 

@@ -56,7 +56,8 @@ def level(mix, freq, a, b):
 
 def mixdown(tmp, kind, bpm_b=120.0, **kw):
     a, b = make(tmp, "a", 120.0, **kw), make(tmp, "b", bpm_b, **kw)
-    s, _ = new_session([a, b], MixSettings(order="given", key_match=False, transition_style="eq_swap", use_effects=False))
+    s, _ = new_session([a, b], MixSettings(order="given", key_match=False, transition_style="eq_swap", use_effects=False,
+                                              leveling="off"))
     planmod.set_transition(s.plan, s.library, 0, kind, 32)
     notes = []
     mix = render.render_mix(s.plan, s.library, s.paths, notes=notes)

@@ -94,7 +94,7 @@ def cmd_mix(args):
         mode=args.mode, clip_seconds=args.clip_seconds, overlap_bars=args.overlap_bars,
         master_bpm=args.bpm, order="given" if args.keep_order else "auto", seed=args.seed,
         use_effects=not args.no_effects, key_match=not args.no_key_match, tempo_mode=args.tempo_mode,
-        transition_style=args.transition_style,
+        transition_style=args.transition_style, leveling=args.leveling, level_lufs=args.lufs,
     )
     cb = _progress()
     session, errors = new_session(files, settings, cb, name=args.name or Path(args.output).stem)
@@ -393,6 +393,9 @@ def build_parser():
     m.add_argument("--no-effects", action="store_true")
     m.add_argument("--no-key-match", action="store_true")
     m.add_argument("--transition-style", choices=["auto", "eq_swap", "crossfade", "cut", "stem_blend"], default="auto")
+    m.add_argument("--leveling", choices=["off", "gentle", "medium", "strong"], default="medium",
+                   help="even out the quiet and loud stretches inside songs (every song is at the same loudness anyway)")
+    m.add_argument("--lufs", type=float, default=-14.0, help="how loud every song is (default -14)")
     m.add_argument("--seed", type=int, default=0)
     m.set_defaults(fn=cmd_mix)
 

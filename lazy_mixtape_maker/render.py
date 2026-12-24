@@ -13,10 +13,10 @@ from typing import NamedTuple
 
 import numpy as np
 
-from . import audio_io, dsp, effects as fxmod, tempo
+from . import audio_io, dsp, effects as fxmod, levels, tempo
 from .analysis import SongAnalysis
 from .audio_io import SR
-from .plan import MixPlan, Slot, timeline
+from .plan import MixPlan, MixSettings, Slot, timeline
 
 LR_CROSSOVER_HZ = 200.0
 
@@ -414,7 +414,7 @@ class _Song:
     BLOCK = 1 << 17                    # samples worked on at a time (3 seconds)
 
     def __init__(self, t, slot: Slot, an, path, kinds: dict, bpm: float, sr: int, first: int = 0,
-                 notes: list | None = None):
+                 notes: list | None = None, settings=None):
         self.t, self.slot, self.sr, self.bpm = t, slot, sr, t.bpm or bpm
         self.n, self.N = slot.length, slot.length + int(fxmod.TAIL_SECONDS * sr)
         self.L_in, self.L_out = slot.overlap_in, slot.overlap_out
@@ -423,7 +423,6 @@ class _Song:
         self.t_out = kinds.get(id(slot.trans_out)) if slot.trans_out and self.L_out > 0 else None
         self.split = "eq_swap" in (self.t_in, self.t_out)       # it goes through the bass / treble split
         self.crowded = self.L_in + self.L_out > self.n          # so short that its two blends overlap: done in one go
-        self.gain = np.float32(10 ** (t.gain_db / 20))
         self.fx = _spans(t.effects, self.n, self.N, self.bpm, sr, bool(slot.trans_in and not slot.trans_in.fx),
                          bool(slot.trans_out and not slot.trans_out.fx))
         self.stems, lag, vocals = {}, 0.0, None
@@ -439,11 +438,16 @@ class _Song:
             self.stems = {s: files[s] for s in STEM_NAMES if s in want and s in files}
             if self.stems or vocals:
                 lag = stemmod.lag(t.song_id, path)
+        self.volume = levels.gain_for(t, an, settings or MixSettings(), path, slot.curve, self.n, sr, vocals, lag)
         self.take = _Take(path, t, slot.curve, an, sr, lag)
         self.audio = self.take.open(self._from(self._needs(first, self.N)[2]), without=vocals)
 
     def close(self):
         self.take.close()
+
+    def _gain(self, a: int, b: int) -> np.ndarray:
+        """The song's volume at its samples a..b."""
+        return np.interp(np.arange(a, b), *self.volume).astype(np.float32)
 
     # ---- what has to be known for what
     def _from(self, lo: int) -> int:
@@ -486,7 +490,7 @@ class _Song:
         if m > lo:
             x0 = self._from(lo)
             raw = self.audio.get(x0, m)
-            raw *= self.gain
+            raw *= self._gain(x0, x0 + raw.shape[1])
             self._shape(raw, x0, lo, m, buf)
             if ring:
                 self._ring(raw, x0, lo, buf)
@@ -581,7 +585,7 @@ class _Song:
                 s0 = self._from(p)
                 self.heard.add(file)
                 audio = self.take.follow(file, s0, q)
-                audio *= self.gain
+                audio *= self._gain(s0, s0 + audio.shape[1])
                 if self.split:
                     low, high = self._bands(audio, s0, p)
                     y += (low * lo + high * hi) * d
@@ -707,7 +711,7 @@ class MixRun:
             if song is None:
                 t = self.plan.tracks[i]
                 song = self._open[i] = _Song(t, sl, self.lib[t.song_id], self.paths[t.song_id], self.kinds,
-                                             self.plan.master_bpm, self.sr, q0, self.notes)
+                                             self.plan.master_bpm, self.sr, q0, self.notes, self.plan.settings)
             out[:, sl.start + q0 - a:sl.start + q1 - a] += song.part(q0, q1)
             self.song = max(self.song, i)
             if q1 >= song.N:
