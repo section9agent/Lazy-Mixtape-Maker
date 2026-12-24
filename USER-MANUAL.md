@@ -342,7 +342,7 @@ Choose **DVD** or **Blu-ray** in **Export video**. There are two screens.
 The big picture shows the menu as it'll be, moving. Try it: point and click, or click it and use the arrow keys and Enter.
 
 - **Title**: the project's name, unless you write something else.
-- **Show the artists' names**: beside the titles in the list of songs.
+- **Show the artists' names**: before the titles in the list of songs.
 - **Menu music**: a part of the mix (the app picks the biggest chorus, or choose a song), a music file of yours, or none.
 - For the last group you also choose the **Lettering** (20 kinds) and the **Colour** of the chosen song, and for your own background or a visual, how much to **Darken** it so the words stand out.
 
@@ -360,7 +360,7 @@ Longer mixes still fit (a 4.7 GB DVD holds up to 8 hours), with a softer picture
 - **TV system** (DVD): **NTSC** for the Americas and Japan, **PAL** for Europe, Australia and most of Asia and Africa.
 - **Picture** (Blu-ray): Full HD at 30 or 24 pictures a second, or HD at 60, which is the smoothest.
 
-**What's on the disc.** The main menu has **Play All** and **Song Select**. Song Select lists every song in the mix, on several pages if need be, and playing one starts the mix from there. The **chapters are the cue points of your cue sheet**, so the player's Next and Previous keys go from song to song. The menu key brings the menu back at any time.
+**What's on the disc.** The main menu has **Play All** and **Song Select**. Song Select lists every song in the mix, on several pages if need be, and playing one starts the mix from there. Titles are always shown in full: when the artist and title don't fit side by side, the title goes on a line below the artist, and a longer one continues on as many lines as it needs, set in a little. The highlight covers all of a song's lines. (Only on a Blu-ray with many hundreds of songs are titles shortened, because players can't hold that many pictures; the app tells you when that happens.) The **chapters are the cue points of your cue sheet**, so the player's Next and Previous keys go from song to song. The menu key brings the menu back at any time.
 
 **Burning it.** The app makes one `.iso` file. Burn it with any program that burns disc images: look for *Burn disc image* or *Write image*, not a data disc. On Windows, right-click the file and choose **Burn disc image**. To try it first, open the `.iso` in a player such as VLC. If you aren't sure about your player, burn a rewritable disc first: players differ in which blank discs they read.
 

@@ -317,6 +317,55 @@ def test_every_menu_can_be_drawn(app):
         assert len(colours) <= 16 and len(chosen) == len(pressed) == 4
 
 
+LONG = [("Golden", "HUNTR/X"), ("불타오르네 (FIRE) Official Music Video", "BTS (방탄소년단)"), ("Uncomfortable/liminal spaces, but Dire Dire Docks (slowed + reverb) plays", ""),
+        ("There Is Light In Us - Slowed Down Version (slowed down version) [Extended]", "Mathbonus feat. Somebody Else"),
+        ("夜に駆ける" * 12, "宇多田ヒカル"), ("Supercalifragilistic" * 5, "X"), ("A title that never ends " * 60, "Someone")]
+
+
+@pytest.mark.parametrize("count", [7, 63])
+def test_long_titles_are_shown_in_full(app, count):
+    songs = (LONG * 9)[:count]
+    squash = lambda t: "".join(t.split())                                       # noqa: E731
+    for key in menus.STYLES:
+        m = menus.Menu(menus.Choice(style=key), songs, "Mix")
+        seen = 0
+        for page, g in enumerate(m.pages):
+            assert len(g.items) <= menus.MAX_ITEMS
+            for k, it in enumerate(g.items):
+                if it.kind != "song":
+                    continue
+                seen += 1
+                title, artist = songs[it.to]
+                said = {w: squash("".join(t for line in it.lines for t, what, _ in line if what == w)) for w in ("main", "dim")}
+                assert said == {"main": squash(title), "dim": squash(artist)}, (key, it.to)       # every letter is there
+                parts, box, size, _ = m._parts(it)
+                x, y, w, h = it.box
+                assert box.right() <= x + w + 12 and box.top() >= y - 14 and box.bottom() <= y + h + 14, (key, it.to, box, it.box)
+                words = [p for p in parts[1:] if not p[0].isEmpty()]
+                lines = sorted({round(p[2], 1) for p in words})
+                assert len(lines) == len(it.lines)
+                if len(lines) > 1:
+                    left = [min(p[1] + p[0].boundingRect().left() for p in words if round(p[2], 1) == at) for at in lines]
+                    assert min(left[1:]) > left[0] + 5, (key, it.to)                              # the lines below go in a little
+                    bar = m._bar_of(it, box).boundingRect()
+                    assert bar.top() < lines[0] < lines[-1] < bar.bottom() + size * .3, (key, it.to)    # one bar behind them all
+        assert seen == count, key
+
+
+def test_a_song_that_is_too_long_puts_the_artist_above_the_title(app):
+    m = menus.Menu(menus.Choice(style="ink"), [("Short", "Me"), ("A title that nearly fills the line", "An artist with quite a name"), ("A title that is longer than any line of this menu could ever be", "Somebody")], "Mix")
+    lines = [it.lines for it in m.pages[1].items if it.kind == "song"]
+    assert [[t for t, *_ in line] for line in lines[0]] == [["Me", "Short"]]
+    assert [[t for t, *_ in line] for line in lines[1]] == [["An artist with quite a name"], ["A title that nearly fills the line"]]
+    assert lines[2][0][0][0] == "Somebody" and len(lines[2][0]) == 2 and len(lines[2]) == 2      # (that didn't fit either: broken where the line is full)
+
+
+def test_more_menu_pages_leave_less_for_the_film():
+    s = author.DiscSettings(kind="dvd", size="4.7")
+    few, many = author.plan_disc(s, 3 * 3600, 40), author.plan_disc(s, 3 * 3600, 40, 30)
+    assert many.menu_seconds < few.menu_seconds and many.rate <= few.rate * 1.02
+
+
 def test_the_backgrounds_move_and_come_round(app, data):
     need_quick_gl()
     from lazy_mixtape_maker.video import GLRenderer
@@ -356,7 +405,9 @@ def test_a_players_memory_is_enough_for_the_menu(app, count, style):
             assert len(shapes) <= 1                                             # (players want the three the same size)
             assert b.normal is None or (b.x + b.normal.shape[1] <= 1920 and b.y + b.normal.shape[0] <= 1080)
     assert callable(bluray.graphics(pages, [palette], bluray.Format("1080i60")))
+    print(count, menu.compact, len(menu.pages))
     assert bool(Job.warnings) == (menu.compact > 3) and (count > 12 or menu.compact == 0)
+    assert count > 300 or menu.compact < 10                                     # (only a huge mix has its titles cut short)
 
 
 def test_choices_survive_a_round_trip():
@@ -647,7 +698,7 @@ def test_a_film_that_runs_ahead_gets_softer_instead_of_too_big(app, data, mix, s
     room = 70_000_000 // SECTOR * SECTOR
     monkeypatch.setitem(author.SIZES["bluray"], "25", (author.SIZES["bluray"]["25"][0], room))
     monkeypatch.setattr(author._Brake, "SLACK", 1e5)
-    monkeypatch.setattr(author, "plan_disc", lambda s, seconds, songs: author.DiscPlan(s, seconds, songs, sound_rate=1_536_000))
+    monkeypatch.setattr(author, "plan_disc", lambda s, seconds, songs, pages=0: author.DiscPlan(s, seconds, songs, sound_rate=1_536_000))
 
     def careless(p, room, seconds):
         p.crf, p.most = 17.0, 38_000_000

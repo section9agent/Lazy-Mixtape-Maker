@@ -120,11 +120,12 @@ def film_rate(p: DiscPlan, room: float, seconds: float) -> None:
         p.most = int(min(30_000_000, p.rate * 1.4))
 
 
-def plan_disc(s: DiscSettings, seconds: float, songs: int) -> DiscPlan:
+def plan_disc(s: DiscSettings, seconds: float, songs: int, pages: int = 0) -> DiscPlan:
+    """pages: of the menu, if they've been laid out (long titles take more of them)."""
     p = DiscPlan(s, seconds, songs)
     room = s.capacity * FULL
     seconds = max(1.0, seconds)
-    pages = 1 + max(1, math.ceil(songs / (14 if songs > 45 else 9)))
+    pages = pages or 1 + max(1, math.ceil(songs / (14 if songs > 45 else 9)))
     if s.kind == "dvd":
         p.menu_seconds = max(6.0, min(24.0, .04 * room * 8 / (pages * 5.5e6)))
         room -= pages * p.menu_seconds * 5.5e6 / 8 + 4e6
@@ -584,7 +585,7 @@ def make_disc(s: DiscSettings, plan: MixPlan, lib: dict[str, SongAnalysis], path
     if not rows:
         raise DiscError("There are no songs to put on a disc.")
     about = rows[-1]["end"]
-    p = plan_disc(s, about, len(rows))
+    p = plan_disc(s, about, len(rows), len(menus.Menu(s.menu, [(r["title"] or "?", r["artist"] or "") for r in rows], name).pages))
     if not p.fits:
         raise DiscError(f"The mix is too long for a {KINDS[s.kind]} of {SIZES[s.kind][s.size][0]}.")
     if p.bytes >= 2 ** 32 and fat32(out_path.parent):
@@ -956,7 +957,9 @@ class _Job:
             made = _button_pictures(menu, w, h, self.clock.check, pressed)
             if sum(a.shape[0] * a.shape[1] for a in {id(x[0]): x[0] for states in made.values() for x in states}.values()) <= most:
                 break
-        if compact > 3 and self.s.menu.artists and any(a for _, a in self.songs):
+        if compact > 9:
+            self.warnings.append("With this many songs, long titles are cut short in the menu and the artists are left out: that's all a Blu-ray player can hold.")
+        elif compact > 3 and self.s.menu.artists and any(a for _, a in self.songs):
             self.warnings.append("With this many songs, the menu shows their titles without the artists: that's all a Blu-ray player can hold.")
         palette, numbers = _quantise(made)
         songs = len(menu.pages) - 1

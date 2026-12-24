@@ -19,7 +19,8 @@ import numpy as np
 W, H = 1920, 1080
 MAX_ITEMS = 18                       # on one page (what a DVD can have on a wide picture)
 COMPACT = 16                         # how far a menu can be squeezed (see Menu)
-CUT = (430, 300, 200, 120)           # how wide titles may be then
+SMALLER = (1, 1, .9, .8, .9, .8, .72, .64, .57, .5)     # the letters then
+CUT = (900, 680, 520, 400, 300, 220, 160)              # and how wide a title may be from 10 on
 FOLDER = "menus"
 
 
@@ -320,6 +321,7 @@ class Item:
     links: tuple = (0, 0, 0, 0)      # the items above, below, left and right of it
     align: str = "left"
     size: float = 1.0
+    lines: tuple = ()                # of a song: its lines, each made of (words, "main" | "dim", how far from the left)
 
 
 @dataclass
@@ -327,35 +329,58 @@ class Page:
     kind: str                        # main | songs
     items: list[Item] = field(default_factory=list)
     label: str = ""
+    row: float = 0.0                 # how high a song of one line is
 
 
-def lay_out(st: Style, songs: list[tuple[str, str]], artists: bool = True) -> list[Page]:
-    """The main menu, and as many pages of songs as it takes. songs: (title, artist)."""
+def lay_out(st: Style, songs: list[tuple[str, str]], artists: bool = True, measure=None) -> list[Page]:
+    """The main menu, and as many pages of songs as it takes. songs: (title, artist).
+    measure(the song, the height of a row, its width, the most height there is) -> (its lines, its height, how big its letters
+    are): a long title takes several lines. Without it every song has one."""
     x, y, w, h = st.box
     two = len(songs) > 45                        # a long mix: two columns
     if two:
         x, w = (min(x, 130), W - 2 * min(x, 130)) if st.align == "left" else (345, W - 690)
     rows, cols = (7, 2) if two else (9 if st.key != "jukebox" else 8, 1)
-    per = rows * cols
     pages = []
     mid = y + h * .42
     step = 124 if st.panel != "strips" else 134
     a = Item("play", "Play All", box=(x, mid - step, min(w, 900) if st.align == "left" else w, step), links=(1, 1, 0, 0), align=st.align, size=st.big)
     b = Item("songs", "Song Select", to=1, box=(x, mid, a.box[2], step), links=(0, 0, 1, 1), align=st.align, size=st.big)
     pages.append(Page("main", [a, b]))
-    count = max(1, math.ceil(len(songs) / per))
-    foot, top = 74, 30 if count > 1 and st.panel != "window" else 0    # room for the buttons below, and "1 / 3" above
-    row_h = (h - foot - 14 - top) / rows
-    for p in range(count):
-        some = songs[p * per:(p + 1) * per]
-        items, n = [], len(some)
-        for j, (title, artist) in enumerate(some):
-            c, r = divmod(j, rows)
-            cw = (w - 40 * (cols - 1)) / cols
-            up = j - 1 if r else None
-            down = j + 1 if r + 1 < rows and j + 1 < n else None
-            left, right = (j - rows if c else j + rows if j + rows < n else j), (j + rows if c + 1 < cols and j + rows < n else n - 1 if c + 1 < cols and n > rows and c == 0 else j - rows if c else j)
-            items.append(Item("song", title, artist if artists else "", p * per + j, (x + c * (cw + 40), y + top + r * row_h, cw, row_h), (up, down, left, right)))
+    cw = (w - 40 * (cols - 1)) / cols
+    foot = 74                                    # room for the buttons below
+    for top in (0, 30 if st.panel != "window" else 0):               # (and for "1 / 3" above, if there are several pages)
+        space = h - foot - 14 - top
+        row_h = space / rows
+        filled, used = [[[]]], 0.0               # pages of columns of songs
+        for j, (title, artist) in enumerate(songs):
+            it = Item("song", title, artist if artists else "", j)
+            tall = row_h
+            if measure:
+                it.lines, tall, it.size = measure(it, row_h, cw, space)
+            col = filled[-1][-1]
+            if col and (used + tall > space + .5 or len(col) >= rows):
+                if len(filled[-1]) < cols:
+                    filled[-1].append([])
+                else:
+                    filled.append([[]])
+                col, used = filled[-1][-1], 0.0
+            it.box = (x + (len(filled[-1]) - 1) * (cw + 40), y + top + used, cw, tall)
+            col.append(it)
+            used += tall
+        if len(filled) == 1:
+            break
+    count = len(filled)
+    for p, columns in enumerate(filled):
+        items = [it for col in columns for it in col]
+        n = len(items)
+        starts = [sum(len(col) for col in columns[:c]) for c in range(len(columns))]
+        for c, col in enumerate(columns):
+            other = [(starts[k] + j, it) for k in range(len(columns)) if k != c for j, it in enumerate(columns[k])]
+            for r, it in enumerate(col):
+                mid = it.box[1] + it.box[3] / 2
+                side = min(other, key=lambda o: abs(o[1].box[1] + o[1].box[3] / 2 - mid))[0] if other else starts[c] + r
+                it.links = (starts[c] + r - 1 if r else None, starts[c] + r + 1 if r + 1 < len(col) else None, side, side)
         nav = [("Previous", p)] if p else []
         nav += [("Main Menu", 0)]
         nav += [("Next", p + 2)] if p + 1 < count else []
@@ -366,7 +391,7 @@ def lay_out(st: Style, songs: list[tuple[str, str]], artists: bool = True) -> li
             bx = x + (w - nw) * slot / 2 if count > 1 else x if al == "left" else x + (w - nw) / 2
             items.append(Item("page", text, to=to, box=(bx, y + h - foot, nw, foot), align=al,
                               links=(None, None, n + (k - 1) % len(nav), n + (k + 1) % len(nav))))
-        lowest = [min(n, (c + 1) * rows) - 1 for c in range(cols) if c * rows < n]
+        lowest = [s + len(col) - 1 for s, col in zip(starts, columns)]
         for j, it in enumerate(items):           # up from the top row, and down from the bottom one: to the line below the songs, and back
             up, down, left, right = it.links
             if it.kind == "song":
@@ -374,7 +399,7 @@ def lay_out(st: Style, songs: list[tuple[str, str]], artists: bool = True) -> li
                 it.links = (home if up is None else up, home if down is None else down, left, right)
             else:
                 it.links = (lowest[-1] if it.align == "right" and len(lowest) > 1 else lowest[0], 0, left, right)
-        pages.append(Page("songs", items, f"{p + 1} / {count}" if count > 1 else ""))
+        pages.append(Page("songs", items, f"{p + 1} / {count}" if count > 1 else "", row_h))
     return pages
 
 
@@ -526,6 +551,18 @@ def _middle(font: str) -> float:
     return _MIDDLE[font]
 
 
+def _flaps_for(c: str) -> int:
+    """How many flaps of a departures board a letter takes."""
+    import unicodedata
+    return 0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+
+
+def _belongs(word: str, n: int) -> bool:
+    """Does letter n stay with the one before it (an accent, or a part of an emoji)?"""
+    import unicodedata
+    return bool(unicodedata.combining(word[n])) or word[n] in "\u200d\ufe0f" or word[n - 1] == "\u200d"
+
+
 class Menu:
     """A disc's menu, ready to be drawn. Painters must be scaled so that the whole picture is 1920 x 1080."""
 
@@ -533,16 +570,18 @@ class Menu:
         """compact (for a mix with so many songs that a Blu-ray player couldn't hold all their pictures): 1 takes the
         light away from round the letters and keeps what's behind a song as short as its words, 2 and 3 make the letters
         smaller too, 4 and 5 leave out the artists, and from 6 on
-        they're smaller still and long titles are cut shorter and shorter."""
+        they're smaller still. Only from 10 on, with many hundreds of songs, are long titles cut short."""
         load_fonts()
         self.choice, self.style = choice, style_for(choice)
         if compact:
-            self.style = replace(self.style, item=replace(self.style.item, size=self.style.item.size * (1, 1, .9, .8, .9, .8, .66, .66, .62, .52 * .88 ** (compact - 9))[min(compact, 9)], glow="", glow_size=0))
+            self.style = replace(self.style, item=replace(self.style.item, size=self.style.item.size * SMALLER[min(compact, 9)], glow="", glow_size=0))
         self.compact = compact
         self.title = (choice.title or name or "My Mixtape").strip()
         self.songs = songs
-        self.pages = lay_out(self.style, songs, choice.artists and compact < 4)
         self.two = len(songs) > 45
+        self._metrics: dict = {}
+        self.pages = lay_out(self.style, songs, choice.artists and compact < 4, self._measure)
+        self.row = self.pages[-1].row
         xs = [i.box[0] for g in self.pages for i in g.items]
         ends = [i.box[0] + i.box[2] for g in self.pages for i in g.items]
         self.area = (min(xs), self.style.box[1], max(ends) - min(xs), self.style.box[3])
@@ -759,7 +798,7 @@ class Menu:
         songs = next(g for g in self.pages if g.kind == "songs")
         rows = sorted({round(i.box[1] + i.box[3], 1) for i in songs.items if i.kind == "song"})
         if rows:
-            step = songs.items[0].box[3]
+            step = self.row
             n = round((y + h - 74 - 14 - y) / step)
             first = songs.items[0].box[1]
             for k in range(n + 1):
@@ -890,8 +929,9 @@ class Menu:
         from PySide6.QtGui import QColor
         x, y, w, h = self.area
         left, right = (116, 1804) if self.two else (99, 1134)
-        for k in range(1, 10):
-            at = y - 14 + (h + 22) * k / 10
+        first = self.pages[1].items[0].box[1] + self.row / 2 + self.style.item.size * _middle(self.style.item.font) + 5
+        for k in range(int((y + h - 4 - first) // self.row) + 1):           # (right under each line's letters)
+            at = first + k * self.row
             p.fillRect(QRectF(left, at, right - left, 2), QColor("#cfc8bb"))
             p.fillRect(QRectF(left, at + 2, right - left, 2), QColor("#ffffff"))
         if not self.two:
@@ -1004,8 +1044,108 @@ class Menu:
         _letter(p, path, look)
         p.restore()
 
+    def _width(self, text: str, what: str, size: float) -> float:
+        """How wide words are; on a departures board: how many flaps they take."""
+        if self.style.panel == "board":
+            return sum(map(_flaps_for, text))
+        from PySide6.QtGui import QFont, QFontMetricsF
+        look = self.style.item
+        size *= .80 if what == "dim" else 1
+        fm = self._metrics.get(size)
+        if fm is None:
+            f = _font(look.font, size)
+            if look.spacing:
+                f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, look.spacing * size)
+            fm = self._metrics[size] = QFontMetricsF(f)
+        return fm.horizontalAdvance(text.upper() if look.upper else text) - look.spacing * size
+
+    def _places(self, it: Item, width: float, size: float) -> tuple[float, float, float, float]:
+        """Of a song's words, from the left of its box: (where its number ends, where the words begin), how much room they
+        have, and how far the lines after the first go in."""
+        st = self.style
+        pad = 26 if st.chosen.kind in ("bar", "pen") else 46 if st.chosen.marker != "none" else 0
+        col = size * (1.35 if len(self.songs) < 100 else 1.9) * (1.5 if st.item.font == "PressStart2P-Regular" else 1)
+        left = pad + col + size * .12
+        room = width - left - (20 if st.chosen.kind != "glow" else 6) - (20 if st.panel == "cuttings" else 0)
+        return pad + col - size * .30, left, room, size * .75
+
+    def _line_step(self, size: float, row: float) -> float:
+        """From one line of a song to the next: on ruled paper and on a board, a whole row."""
+        if self.style.panel in ("card", "rails", "board") and self.compact < 6 and size >= self.style.item.size * .99:
+            return row
+        return size * (1.55 if self.style.item.font == "PressStart2P-Regular" or self.style.panel == "board" else 1.16)
+
+    def _measure(self, it: Item, row: float, width: float, most: float):
+        """For lay_out(): a song's lines, how high they are together, and how big the letters are."""
+        k = 1.0
+        while True:
+            size = self.style.item.size * k
+            if self.style.panel == "board":
+                n = self._across(size, width)
+                room, indent = n - len(str(len(self.songs))) - 1, 1
+            else:
+                _, _, room, indent = self._places(it, width, size)
+            if self.compact > 9:                                   # (the last way out: one line, cut short)
+                return (((it.text, "main", 0.0),),), row, k
+            lines = self._break(it, room, indent, size)
+            step = self._line_step(size, row)
+            tall = row * len(lines) if step == row else max(row, len(lines) * step + size * (.95 if self.style.panel == "strips" else .45))
+            if len(lines) == 1:
+                tall = row
+            if tall <= most or k < .15:
+                return lines, min(tall, most), k
+            k *= .88                                               # (a title longer than a page: smaller)
+
+    def _break(self, it: Item, room: float, indent: float, size: float) -> tuple:
+        """A song's lines: artist and title side by side if they fit, or else the title below the artist, or else broken
+        wherever a line is full. Nothing is ever left out."""
+        def wide(text, what):
+            return self._width(text, what, size)
+        title, artist = " ".join(it.text.split()), " ".join(it.artist.split())
+        board = self.style.panel == "board"
+        a, t = wide(artist, "dim") if artist else 0, wide(title, "main")
+        if not artist:
+            if t <= room:
+                return (((title, "main", 0.0),),)
+        else:
+            at = int(room * .40) if board else a + size * .75      # (on a board the titles have a column of their own)
+            if a <= (at - 1 if board else at) and at + t <= room:
+                return (((artist, "dim", 0.0), (title, "main", at)),)
+            if a <= room and t <= room - indent:
+                return ((artist, "dim", 0.0),), ((title, "main", 0.0),)
+        lines, at = [[]], 0.0                                      # at: where the line's last words begin
+        for what, words in (("dim", artist.split()), ("main", title.split())):
+            for word in words:
+                line = lines[-1]
+                full = room - (indent if len(lines) > 1 else 0)
+                if line and line[-1][1] == what and at + wide(line[-1][0] + " " + word, what) <= full:
+                    line[-1][0] += " " + word
+                    continue
+                if line and line[-1][1] != what:
+                    x = at + wide(*line[-1][:2]) + (2 if board else size * .75)
+                    if x + wide(word, what) <= full:
+                        line.append([word, what, x])
+                        at = x
+                        continue
+                if line:
+                    lines.append([])
+                    full = room - indent
+                at = 0.0
+                while wide(word, what) > full and len(word) > 1:   # (a word longer than a line, or no spaces, as in Japanese)
+                    n = 1
+                    while n < len(word) and (wide(word[:n + 1], what) <= full or _belongs(word, n)):
+                        n += 1
+                    if n >= len(word):
+                        break
+                    lines[-1].append([word[:n], what, 0.0])
+                    lines.append([])
+                    word, full = word[n:], room - indent
+                lines[-1].append([word, what, 0.0])
+        return tuple(tuple(tuple(part) for part in line) for line in lines)
+
     def _parts(self, it: Item):
-        """An item's words: [(outline, x, y, "main" | "dim")], and the box around them."""
+        """An item's words: [(outline, x, y, "main" | "dim")], the box around them, how big they are, and the line the first
+        ones stand on."""
         from PySide6.QtCore import QRectF
         st = self.style
         size = st.item.size * it.size
@@ -1014,25 +1154,21 @@ class Menu:
             return self._on_flaps(it)
         if st.panel == "cuttings":                                 # (stuck on by hand)
             x += (0, 13, 4, 20, 8, 1, 17, 6, 11)[(it.to if it.kind == "song" else 3) % 9]
-        base = y + h / 2 + size * _middle(st.item.font)
+        step = self._line_step(size, self.row)
+        base = y + h / 2 + size * _middle(st.item.font) - step * (max(1, len(it.lines)) - 1) / 2
         pad = 26 if st.chosen.kind in ("bar", "pen") else 46 if st.chosen.marker != "none" else 0
         if it.kind == "page":
             size *= .92
         parts = []
         if it.kind == "song":
+            end, left, room, indent = self._places(it, w, size)
             num, nw = _words(str(it.to + 1), st.item, size)
-            col = size * (1.35 if len(self.songs) < 100 else 1.9) * (1.5 if st.item.font == "PressStart2P-Regular" else 1)
-            parts.append((num, x + pad + col - nw - size * .30, base, "dim"))
-            left = x + pad + col + size * .12
-            room = x + w - left - (20 if st.chosen.kind != "glow" else 6)
-            if self.compact > 5:
-                room = min(room, CUT[min(self.compact - 6, 3)])
-            by = f"  {it.artist}" if it.artist else ""
-            path, tw = _words(it.text, st.item, size, room * (.70 if by else 1))
-            parts.append((path, left, base, "main"))
-            if by:
-                a, _ = _words(it.artist, replace(st.item, glow="", glow_size=0), size * .80, max(40.0, room - tw - size * .75))
-                parts.append((a, left + tw + size * .75, base, "dim"))
+            parts.append((num, x + end - nw, base, "dim"))
+            for k, line in enumerate(it.lines):
+                for text, what, at in line:
+                    look = replace(st.item, glow="", glow_size=0) if what == "dim" else st.item
+                    path, _ = _words(text, look, size * (.80 if what == "dim" else 1), min(room, CUT[min(self.compact - 10, 6)]) if self.compact > 9 else None)
+                    parts.append((path, x + left + (indent if k else 0) + at, base + k * step, what))
         else:
             path, tw = _words(it.text, st.item, size)
             if tw > w - 2 * pad:                                   # (never cut short: smaller)
@@ -1045,48 +1181,73 @@ class Menu:
             box = box.united(path.boundingRect().translated(px, py))
         return parts, box, size, base
 
-    def _flaps(self, it: Item):
-        """The little flaps an item stands on: [their boxes], how big the letters are, and from one to the next"""
-        from PySide6.QtCore import QRectF
+    def _flap(self, size: float) -> float:
+        """How wide a flap is for letters of this size."""
         from PySide6.QtGui import QFontMetricsF
+        st = self.style
+        if "flap" not in self._metrics:
+            self._metrics["flap"] = QFontMetricsF(_font(st.item.font, 200)).horizontalAdvance("0") / 200 + st.item.spacing
+        return self._metrics["flap"] * size
+
+    def _across(self, size: float, width: float) -> int:
+        """How many flaps a row of songs has."""
+        return int(width // self._flap(size * (.82 if self.two else 1)))
+
+    def _flaps(self, it: Item):
+        """The little flaps an item stands on: [the boxes of each row], how big the letters are, and from one to the next"""
+        from PySide6.QtCore import QRectF
         st = self.style
         x, y, w, h = it.box
         size = st.item.size * it.size * (.92 if it.kind == "page" else .82 if self.two and it.kind == "song" else 1)
-        step = QFontMetricsF(_font(st.item.font, 200)).horizontalAdvance("0") / 200 + st.item.spacing
-        n = len(it.text) + 2
+        n, rows = len(it.text) + 2, max(1, len(it.lines))
         if it.kind == "song":
-            n = int(w // (step * size))
-            if self.compact:
-                n = min(n, len(str(len(self.songs))) + 2 + min(len(it.text), int(CUT[min(self.compact - 6, 3)] / (step * size)) if self.compact > 5 else 99)) if not it.artist else n
-        elif n * step * size > w:
-            size = w / (n * step)
-        cw, tall = step * size, min(h - 7, size * 1.32)
+            n = self._across(st.item.size * it.size, w)
+            if self.compact:                                       # (no more than its words need)
+                need = max(at + (1 if k else 0) + self._width(text, what, size) for k, line in enumerate(it.lines) for text, what, at in line)
+                if self.compact > 9:
+                    need = min(need, int(CUT[min(self.compact - 10, 6)] / self._flap(size)))
+                n = min(n, len(str(len(self.songs))) + 2 + int(need))
+        elif n * self._flap(size) > w:
+            size *= w / (n * self._flap(size))
+        cw, step = self._flap(size), h / rows
+        tall = min(step - 7, size * 1.32)
         left = x if it.align == "left" else x + (w - n * cw) / (2 if it.align == "center" else 1)
-        return [QRectF(left + k * cw + 1.3, y + h / 2 - tall / 2, cw - 2.6, tall) for k in range(n)], size, cw
+        return [[QRectF(left + k * cw + 1.3, y + (r + .5) * step - tall / 2, cw - 2.6, tall) for k in range(n)] for r in range(rows)], size, cw
 
     def _on_flaps(self, it: Item):
-        """_parts() for a departures board: one letter on every flap, and the artists in a column of their own."""
+        """_parts() for a departures board: one letter on every flap (two for a Chinese, Japanese or Korean one)."""
         from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPainterPath
         st = self.style
-        cells, size, cw = self._flaps(it)
-        x, y, w, h = it.box
-        base = y + h / 2 + size * _middle(st.item.font)
-        into = (cw - (cw - st.item.spacing * size)) / 2 - 1.3
-        put = lambda text, k, room, what: (_words(text if len(text) <= room else text[:max(1, room - 1)].rstrip() + ".", st.item, size)[0], cells[k].left() + into, base, what)      # noqa: E731
+        rows, size, cw = self._flaps(it)
+        down = size * _middle(st.item.font)
         parts = []
+
+        def put(text, r, k, what):
+            cells = rows[r]
+            whole = QPainterPath()
+            for n, c in enumerate(text):
+                room = _flaps_for(c)
+                if k + room > len(cells):                          # (only where titles are cut short)
+                    break
+                if n + 1 < len(text) and k + room + _flaps_for(text[n + 1]) > len(cells):
+                    c = "."
+                path, wide = _words(c, st.item, size)
+                whole.addPath(path.translated((k + room / 2) * cw - wide / 2, 0) if room else path.translated((k - .5) * cw - wide / 2, 0))
+                k += room
+            parts.append((whole, cells[0].left() - 1.3, cells[0].center().y() + down, what))
         if it.kind == "song":
             digits = len(str(len(self.songs)))
-            first, col = digits + 1, digits + 1 + int((len(cells) - digits - 1) * (.60 if it.artist else 1))
-            parts.append(put(str(it.to + 1).rjust(digits), 0, digits, "dim"))
-            parts.append(put(it.text, first, col - first - (1 if it.artist else 0), "main"))
-            if it.artist:
-                parts.append(put(it.artist, col, len(cells) - col, "dim"))
+            put(str(it.to + 1).rjust(digits), 0, 0, "dim")
+            for r, line in enumerate(it.lines):
+                for text, what, at in line:
+                    put(text, r, digits + 1 + (1 if r else 0) + int(at), what)
         else:
-            parts.append(put(it.text, 1, len(it.text), "main"))
+            put(it.text, 0, 1, "main")
         box = QRectF()
-        for c in (cells[0], cells[-1]):
-            box = box.united(c)
-        return parts, box, size, base
+        for cells in rows:
+            box = box.united(cells[0]).united(cells[-1])
+        return parts, box, size, rows[0][0].center().y() + down
 
     def _bar_of(self, it: Item, box):
         """The bar behind a chosen item, and the shape it has."""
@@ -1095,11 +1256,12 @@ class Menu:
         x, y, w, h = it.box
         st = self.style
         wide = it.kind == "song" and not self.compact and st.chosen.kind == "bar" and st.panel != "strips"
-        tall = min(h - 8, st.item.size * it.size * 1.5)
+        one = min(h - 8, st.item.size * it.size * 1.5)             # (a bar of one line, which sets how round it is)
+        tall = min(h - 8, one + (max(1, len(it.lines)) - 1) * self._line_step(st.item.size * it.size, self.row))
         r = QRectF(x + 4 if wide else box.left() - 22, y + h / 2 - tall / 2, w - 8 if wide else box.width() + 44, tall)
         b = QPainterPath()
         if st.panel == "board":
-            for c in self._flaps(it)[0]:
+            for c in sum(self._flaps(it)[0], []):
                 b.addRoundedRect(c, 3, 3)
         elif st.panel == "cuttings":                               # a strip cut out with scissors, never quite straight
             from PySide6.QtCore import QPointF
@@ -1109,13 +1271,13 @@ class Menu:
             b.addPolygon(QPolygonF([QPointF(r.left() + j[0], r.top() + j[1]), QPointF(r.right() + j[2], r.top() + j[3]), QPointF(r.right() + j[4] * 1.6, r.bottom() - j[1]), QPointF(r.left() - j[5], r.bottom() + j[3])]))
             b.closeSubpath()
         elif st.key == "cyberpunk":                                  # a cut corner
-            k = r.height() * .38
+            k = one * .38
             b.moveTo(r.left(), r.top()); b.lineTo(r.right(), r.top()); b.lineTo(r.right(), r.bottom() - k); b.lineTo(r.right() - k, r.bottom())
             b.lineTo(r.left(), r.bottom()); b.closeSubpath()
         elif st.key in ("vhs", "plaza", "hifi", "homepage", "pocket", "scope", "mainframe", "tvwall", "industrial", "marquee", "comic", "deco"):
             b.addRect(r)
         else:
-            q = r.height() * (.5 if st.key in ("y2k", "seventies", "lava", "liquid", "aquarium", "citypop", "pools") else .22)
+            q = one * (.5 if st.key in ("y2k", "seventies", "lava", "liquid", "aquarium", "citypop", "pools") else .22)
             b.addRoundedRect(r, q, q)
         return b
 
@@ -1130,7 +1292,7 @@ class Menu:
             r = QRectF(x + w * .2, y + 14, w * .6, h - 28)
         elif it.kind == "song" and self.compact:
             _, box, size, _ = self._parts(it)
-            tall = size * (1.64 if self.compact < 6 else 1.4)
+            tall = size * (1.64 if self.compact < 6 else 1.4) + (len(it.lines) - 1) * self._line_step(size, self.row)
             r = QRectF(x, y + h / 2 - tall / 2, min(w, box.right() - x + (24 if self.compact < 6 else 12)), tall)
         face = {"normal": "#fdf3da", "chosen": self.style.chosen.accent, "pressed": self.style.chosen.pressed}[state]
         o = QPainterPath()
@@ -1186,7 +1348,7 @@ class Menu:
             p.restore()
         if st.panel == "board":                                    # the gap between the halves of a flap
             from PySide6.QtCore import QRectF
-            for c in self._flaps(it)[0]:
+            for c in sum(self._flaps(it)[0], []):
                 p.fillRect(QRectF(c.left(), c.center().y() - .8, c.width(), 1.6), QColor(0, 0, 0, 170 if state == "normal" else 90))
         if state != "normal" and ch.marker != "none" and ch.kind == "glow":
             m = self._marker_at(it, box, size, base)
@@ -1197,7 +1359,7 @@ class Menu:
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QColor, QPainterPath
         low = QColor(colour).darker(118)
-        for c in self._flaps(it)[0]:
+        for c in sum(self._flaps(it)[0], []):
             o = QPainterPath()
             o.addRoundedRect(c, 3, 3)
             p.fillPath(o, QColor(colour))

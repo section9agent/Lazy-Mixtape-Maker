@@ -690,7 +690,7 @@ class DiscDialog(QDialog):
             self.s.tv = self.tv.currentData()
         else:
             self.s.picture = self.tv.currentData()
-        p = author.plan_disc(self.s, self.seconds, len(self.rows))
+        p = author.plan_disc(self.s, self.seconds, len(self.rows), len(self.preview.menu.pages) if self.preview.menu else 0)
         cap = self.s.capacity
         sound = "uncompressed" if p.sound == "pcm" else f"Dolby Digital, {p.sound_rate // 1000} kbit/s"
         self.facts.setText(f"<b>{len(self.rows)} song{'s' if len(self.rows) != 1 else ''}, {fmt_length(self.seconds)}</b>, with a chapter for every song where the cue sheet marks it."
