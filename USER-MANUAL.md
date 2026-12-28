@@ -338,6 +338,16 @@ Settings are in the **Visuals** tab at the bottom:
 - **Size**: 854×480, 1280×720, 1920×1080 or 1080×1080 (square). **Frame rate**: 24, 30 or 60 fps.
 - **Show cover art, artist and title** turns the lower-left card on or off for this video. See also [Settings](#13-settings).
 
+### The render window
+
+While an export runs, a window shows how far it is: a bar, the percentage and what's being done.
+
+- **Sound:** a cassette winds from one reel to the other along with the work. When it's done, a marker writes the mix's name on its label.
+- **Video, DVD and Blu-ray:** a video tape does the same. When it's done, it's rewound and put in a sleeve with the mix's name on the cover.
+- **Export mix + video:** both tapes, the cassette first.
+
+Your file is already saved when the last bit plays. **Skip** (or Esc) goes straight to the message that says where it is. Until then, **Cancel** (or Esc) stops the export.
+
 ### Videos bigger than 4 GB
 
 A video file is kept under 4 GB, because many drives, players and websites can't take bigger ones. Before it renders a long video, the app tries out a few places in it to see how big it'll be (this takes up to half a minute). If it'll be too big for one file, you're told how many parts to expect, and you can go on or cancel.
@@ -625,7 +635,7 @@ The app's own files have their own icons, and double-clicking one opens it in th
 - If the app is open already, the file opens in that window (you're asked to save first if you have unsaved changes). If that window is busy rendering, a second one opens.
 - The Windows installer sets this up. A copy that you unzipped does it when it starts, so if you move it to another folder, start it once from there. It's only done for your user account, and music, video and playlist files are left alone.
 - On Linux this also puts the app in your applications menu.
-- The folder icon is a small hidden file inside the project folder, so it stays when you move the project. A folder that you gave an icon yourself keeps it.
+- The folder icon is a small hidden file inside the project folder, so it stays when you move the project. Folders with the icon of version 7.7 or older get the new one when you open or save the project (on macOS they keep the old one). A folder that you gave an icon yourself keeps it.
 - Switching the setting off takes the file icons back. Folders that have an icon keep it.
 - If Windows still opens one of these files with another program, right-click it and choose **Open with → Choose another app → Lazy Mixtape Maker → Always**.
 

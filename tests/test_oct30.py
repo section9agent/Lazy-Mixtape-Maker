@@ -440,7 +440,7 @@ def test_split_uses_the_stems_already_there(app, tmp_path, monkeypatch):
     monkeypatch.setattr(stems, "six_stems", lambda: True)
     monkeypatch.setattr(stems, "available", lambda: True)
     ran, shown = [], []
-    monkeypatch.setattr(w, "run_task", lambda title, job, done: ran.append(job))
+    monkeypatch.setattr(w, "run_task", lambda title, job, done, **k: ran.append(job))
     done_split = []
     monkeypatch.setattr(stems, "split", lambda path, sid, **kw: done_split.append(sid) or {})
     monkeypatch.setattr(stems, "lag", lambda *a: None)

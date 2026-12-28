@@ -28,6 +28,10 @@ def disc(app: str, work: Path, env: dict) -> bool:
     ffmpeg = [p for p in package.rglob("ffmpeg*") if p.is_file() and p.stat().st_size > 5e6]
     there = {kind: len({p.name for p in package.rglob(f"menus/{kind}")}) for kind in ("*.glsl", "fonts/*.ttf", "fonts/LICENSES.txt", "thumbs/*.jpg")}
     print("menu files:", there)
+    window = len({p.name for p in package.rglob("assets/render/*") if p.suffix in (".png", ".ttf")}) + len({p.name for p in package.rglob("assets/logo.png")})
+    print("render window files:", window)
+    if window != 12:
+        return False
     if not ffmpeg or min(there.values()) < 1 or there["thumbs/*.jpg"] < 50 or there["fonts/*.ttf"] < 50:
         print("disc: something was left out of the package; ffmpeg:", ffmpeg)
         return False

@@ -18,7 +18,7 @@ from .. import mashup as mm, stems
 from ..audio_io import SR
 from .panels import fmt_time
 from .player import AudioPlayer
-from .tasks import APP, TaskMixin
+from .tasks import APP, CASSETTE, TaskMixin
 
 FILTER = "Mashup (*.lmmash)"
 AUDIO_FILTER = "Music (*.mp3 *.wav *.flac *.m4a *.ogg *.aiff *.aif)"
@@ -1078,7 +1078,7 @@ class MashupStudio(TaskMixin, QMainWindow):
             self.statusBar().showMessage(f"Saved {res['audio']} ({fmt_time(res['seconds'])})", 8000)
             if then:
                 then(res["audio"])
-        self.run_task("Exporting the mashup…", job, done, self._failed)
+        self.run_task("Exporting the mashup…", job, done, self._failed, tape=CASSETTE, name=m.name)
 
     def add_to_mix(self):
         if self.main is None or not self.m.ready() or not self.m.clips:

@@ -1,23 +1,24 @@
-# Lazy Mixtape Maker 7.7
+# Lazy Mixtape Maker 7.8
 
-A proper installer. This also has everything from 7.6: music videos from YouTube, and icons for the app's files.
+A real logo, new icons, and a render window worth watching.
+
+## A new look
+- **The logo:** chrome letters over three strips of tape. It's the same everywhere now: the app's About window, the installer, the manual and the GitHub page.
+- **New icons** for the app, its file types and project folders. Project folders with the old icon get the new one the next time you open or save the project (on macOS, only new project folders do).
+- The app itself looks and works the way it did.
+
+## The render window
+- **Sound:** a cassette winds along with the work. When it's done, a marker writes the mix's name on its label.
+- **Video, DVD and Blu-ray:** a video tape does the same. When it's done, it's rewound and slid into a sleeve with the mix's name on the cover.
+- **Export both:** both tapes, one after the other.
+- Your file is already saved when the last bit plays. **Skip** (or Esc) goes straight to the message.
 
 ## Installing
-- **Windows:** download **Windows-Setup.exe** and run it. No administrator needed. It adds the app to the Start menu, puts a shortcut on the desktop if you like, and sets up the file icons. You can remove it again like any other program.
-- **macOS:** download the **.dmg**, open it, and drag the app into Applications.
-- **Linux and Steam Deck:** unpack the .tar.gz as before.
-
-**Your settings, visuals and projects carry over by themselves**, from any older version. Once the new one is installed, you can delete the old folder that you unzipped (move out anything of your own that you saved in it).
+- **Windows:** download **Windows-Setup.exe** and run it over the old version. No administrator needed. Your settings, visuals and projects stay.
+- **macOS:** open the **.dmg** and drag the app into Applications.
+- **Linux and Steam Deck:** unpack the .tar.gz.
 
 Windows may show a blue "Windows protected your PC" window, because the app isn't signed. Press **More info**, then **Run anyway**.
-
-## Half as many files
-The 9,791 MilkDrop presets are now one file instead of 9,791. That's about half of all the app's files, so installing, unzipping and updating take much less time, and the app takes about 100 MB less space.
-
-## Also new, from 7.6
-- **Find a video on YouTube…** on a song's **Visual** tab searches for its music video, downloads the one you pick into the project's **clips** folder, and lines it up with the song.
-- Mixes, mashups and the app's other files have their own icons and open with a double-click. Project folders have an icon too.
-- If you have 7.5 or older on Windows, its **Install and restart** stops at a black window. Close that window and use the installer instead.
 
 ## Downloads
 - **Windows-Setup.exe, macOS.dmg, Linux.tar.gz:** the standard app.

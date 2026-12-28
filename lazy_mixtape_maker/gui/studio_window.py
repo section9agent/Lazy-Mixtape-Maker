@@ -22,7 +22,7 @@ from .lazy import on_screen
 from .panels import ThumbCache, fmt_time
 from .player import AudioPlayer
 from .shader_manager import ShaderManager
-from .tasks import APP, TaskMixin, saved_files, size_first
+from .tasks import APP, VHS, TaskMixin, saved_files, size_first
 from .song_info import SongInfoDialog
 from .studio_settings import StudioSettingsDialog
 from .. import songinfo
@@ -1251,7 +1251,7 @@ class StudioWindow(TaskMixin, QMainWindow):
                 if res["warnings"]:
                     msg += "\n\nNote:\n" + "\n".join(res["warnings"])
                 QMessageBox.information(self, APP, msg)
-            self.run_task("Rendering video…", job, done)
+            self.run_task("Rendering video…", job, done, tape=VHS, name=proj.name)
         size_first(self, path, float(proj.duration or 0.0), proj.video, lambda cb, cancel: st.estimate_studio(proj, self.shaders, cb, cancel), go)
 
     # --------------------------------------------------------------- events

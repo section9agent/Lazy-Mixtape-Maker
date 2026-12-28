@@ -124,7 +124,7 @@ def main(app: str) -> int:
         check("the open window took the mix", wait(ini.exists, 60))
         if WIN:
             time.sleep(2)
-            check("the project folder has its icon", "project-folder.ico" in folder_icon(folder), folder_icon(folder))
+            check("the project folder has its icon", "mixtape-folder.ico" in folder_icon(folder), folder_icon(folder))
         p.kill()
         p.wait()
         time.sleep(2)

@@ -28,9 +28,9 @@ body = markdown.markdown(src, extensions=["tables", "fenced_code", "toc", "sane_
 css = """
 @page { size: A4; margin: 18mm 16mm; }
 body { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 10.5pt; line-height: 1.5; color: #1d2330; }
-h1 { font-size: 26pt; margin: 0 0 8pt; color: #b3243a; }
+h1 { font-size: 26pt; margin: 0 0 8pt; color: #c81e6a; }
 h2 { font-size: 16pt; margin-top: 22pt; padding-bottom: 3pt; border-bottom: 2px solid #e3e6ee; color: #1d2330; page-break-after: avoid; }
-h3 { font-size: 12.5pt; margin-top: 14pt; color: #b3243a; page-break-after: avoid; }
+h3 { font-size: 12.5pt; margin-top: 14pt; color: #c81e6a; page-break-after: avoid; }
 table { border-collapse: collapse; width: 100%; margin: 8pt 0; font-size: 9.5pt; }
 th, td { border: 1px solid #cfd4e0; padding: 4pt 6pt; vertical-align: top; text-align: left; }
 th { background: #eef0f6; }
@@ -42,7 +42,8 @@ li { margin: 2pt 0; }
 li > p { margin: 2pt 0; }
 tr, li { page-break-inside: avoid; }
 """
-html = f"<!doctype html><meta charset='utf-8'><style>{css}</style>{body}"
+logo = "<img src='artwork/logo-on-light.svg' style='width:92mm;display:block;margin:0 0 6mm' alt='Lazy Mixtape Maker'>"
+html = f"<!doctype html><meta charset='utf-8'><style>{css}</style>{logo}{body}"
 open("manual.tmp.html", "w", encoding="utf-8").write(html)
 with sync_playwright() as p:
     b = p.chromium.launch()

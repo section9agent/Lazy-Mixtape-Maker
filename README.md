@@ -1,3 +1,5 @@
+<p align="center"><img src="artwork/banner.svg" alt="Lazy Mixtape Maker" width="860"></p>
+
 # Lazy Mixtape Maker
 
 An offline auto-DJ for your own music. Point it at a folder of songs and it works out each song's

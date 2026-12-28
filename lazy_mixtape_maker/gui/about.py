@@ -1,6 +1,8 @@
 """Help > About: who made it, the open-source software it stands on, and a way to say thanks."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QTextBrowser, QVBoxLayout,
@@ -63,7 +65,7 @@ CREDITS = [
 
 
 def credits_html() -> str:
-    rows = "".join(f"<tr><td><a href='{u}'><b>{n}</b></a></td><td>{d}</td><td>{lic}</td></tr>" for n, d, lic, u in CREDITS)
+    rows = "".join(f"<tr><td><a href='{u}' style='color:#7fb4ff'><b>{n}</b></a></td><td>{d}</td><td>{lic}</td></tr>" for n, d, lic, u in CREDITS)
     return ("<table cellspacing='0' cellpadding='4' width='100%'><tr><th align='left'>Software</th>"
             f"<th align='left'>Used for</th><th align='left'>Licence</th></tr>{rows}</table>")
 
@@ -79,10 +81,22 @@ class AboutDialog(QDialog):
         if icon_path:
             pm = QPixmap(str(icon_path))
             if not pm.isNull():
-                pic.setPixmap(pm.scaled(84, 84, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                pic.setPixmap(pm.scaled(104, 104, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         head.addWidget(pic)
+        side = QVBoxLayout()
+        logo = QLabel()
+        logo.setAccessibleName("Lazy Mixtape Maker")
+        lm = QPixmap(str(Path(icon_path).with_name("logo.png"))) if icon_path else QPixmap()
+        if not lm.isNull():
+            r = self.devicePixelRatioF()
+            lm = lm.scaledToWidth(round(270 * r), Qt.TransformationMode.SmoothTransformation)
+            lm.setDevicePixelRatio(r)
+            logo.setPixmap(lm)
+        else:
+            logo.setText("<h2 style='margin:0'>Lazy Mixtape Maker</h2>")
+        side.addWidget(logo)
         tag = _buildinfo.TAG
-        txt = QLabel(f"<h2 style='margin:0'>Lazy Mixtape Maker</h2>Version {__version__}"
+        txt = QLabel(f"Version {__version__}"
                      + (f" · <i>{__release_name__}</i>" if __release_name__ else "")
                      + (f" &nbsp;·&nbsp; build {tag}" if tag != "dev" else "")
                      + (" &nbsp;·&nbsp; with stems" if getattr(_buildinfo, "VARIANT", "") == "stems" else "") +
@@ -90,7 +104,9 @@ class AboutDialog(QDialog):
                      "<br><span style='color:#8b93a1'>Free software under the GNU GPL v3.</span>")
         txt.setTextFormat(Qt.TextFormat.RichText)
         txt.setWordWrap(True)
-        head.addWidget(txt, 1)
+        side.addWidget(txt)
+        head.addSpacing(10)
+        head.addLayout(side, 1)
         lay.addLayout(head)
 
         box = QLabel("<b>If you enjoy this program, please consider a donation.</b><br>"

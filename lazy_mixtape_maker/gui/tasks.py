@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QProgressDialog
 
+from .render_window import BOTH, CASSETTE, VHS, RenderWindow  # noqa: F401 (the windows take the names from here)
 from .workers import Worker
 
 APP = "Lazy Mixtape Maker"
@@ -12,24 +13,37 @@ APP = "Lazy Mixtape Maker"
 class TaskMixin:
     task = None
 
-    def run_task(self, title, fn, on_done, on_fail=None):
+    def run_task(self, title, fn, on_done, on_fail=None, tape=None, name=""):
+        """tape: which of the tapes the render window shows (see render_window.py); None: a plain progress bar."""
         if self.task is not None:
             self.statusBar().showMessage("Please wait for the current job to finish.", 4000)
             return
         w = Worker(fn, self)
-        dlg = QProgressDialog(title, "Cancel", 0, 1000, self)
-        dlg.setWindowTitle(APP)
+
+        def gone():
+            # Not sooner: its last message comes while the thread is still closing. And on its own: if this window goes away
+            # at the same moment, it mustn't delete its worker a second time.
+            w.wait(); w.setParent(None); w.deleteLater()
+        w.finished.connect(gone)
+        if tape:
+            dlg = RenderWindow(title, tape, name, self)
+            w.progress.connect(dlg.progress)
+        else:
+            dlg = QProgressDialog(title, "Cancel", 0, 1000, self)
+            dlg.setWindowTitle(APP)
+            dlg.setMinimumDuration(0)
+            dlg.setAutoClose(False); dlg.setAutoReset(False)
+            dlg.setMinimumWidth(460)
+            w.progress.connect(lambda msg, f: (dlg.setLabelText(msg), dlg.setValue(int(max(0, min(1, f)) * 1000))))
         dlg.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg.setMinimumDuration(0)
-        dlg.setAutoClose(False); dlg.setAutoReset(False)
-        dlg.setMinimumWidth(460)
         dlg.canceled.connect(w.cancel)
-        w.progress.connect(lambda msg, f: (dlg.setLabelText(msg), dlg.setValue(int(max(0, min(1, f)) * 1000))))
 
         def finish():
-            dlg.close(); dlg.deleteLater()
+            if tape:
+                dlg.done_with()
+            else:
+                dlg.close(); dlg.deleteLater()
             self.task = None
-            w.deleteLater()
 
         def ok(res):
             finish()
@@ -44,11 +58,15 @@ class TaskMixin:
                 return
             QMessageBox.warning(self, APP, msg)
 
-        w.finished_ok.connect(ok)
+        def show_off(res):                                   # the tape gets its label or its sleeve first
+            dlg.finished_show.connect(lambda: ok(res))
+            dlg.play_end()
+
+        w.finished_ok.connect(show_off if tape else ok)
         w.failed.connect(bad)
         w.cancelled.connect(lambda: (finish(), self.statusBar().showMessage("Cancelled", 3000)))
         self.task = w
-        dlg.setValue(0)
+        dlg.show() if tape else dlg.setValue(0)
         w.start()
 
 

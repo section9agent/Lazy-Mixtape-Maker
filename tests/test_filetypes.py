@@ -26,7 +26,7 @@ def test_every_type_has_its_icons_and_opens_the_app():
     assert set(__main__.OWN) == set(ft.EXTS)
     for name in [k.name for k in ft.KINDS] + ["folder"]:
         assert {(16, 16), (32, 32), (48, 48), (256, 256)} <= Image.open(ft.icons() / f"{name}.ico").info["sizes"]
-        assert Image.open(ft.icons() / f"{name}.icns").size == (512, 512)
+        assert Image.open(ft.icons() / f"{name}.icns").size == (1024, 1024)
         assert Image.open(ft.icons() / f"{name}-256.png").size == (256, 256)
 
 
@@ -89,9 +89,23 @@ def test_project_folders_get_an_icon(data):
         import ctypes
         attr = lambda p: ctypes.windll.kernel32.GetFileAttributesW(str(p))  # noqa: E731
         assert attr(f) & 1 and attr(f / "desktop.ini") & 6 == 6 and attr(f / ft.FOLDER_ICO) & 2
-        assert b"IconResource=.project-folder.ico,0\r\n" in (f / "desktop.ini").read_bytes()
+        assert b"IconResource=.mixtape-folder.ico,0\r\n" in (f / "desktop.ini").read_bytes()
     else:
-        assert "Icon=./.project-folder.png" in (f / ".directory").read_text() and (f / ft.FOLDER_PNG).is_file()
+        assert "Icon=./.mixtape-folder.png" in (f / ".directory").read_text() and (f / ft.FOLDER_PNG).is_file()
+    if sys.platform == "win32":                                # one that has the picture of 7.7 and older gets the new one
+        for x in (f / "desktop.ini", f / ft.FOLDER_ICO):
+            ft._attributes(x, 0x80, only=True)
+            x.unlink()
+        (f / "desktop.ini").write_text(f"[.ShellClassInfo]\nIconResource={ft.OLD_ICO},0\n")
+        (f / ft.OLD_ICO).write_bytes(b"old")
+        ft._attributes(f / ft.OLD_ICO, 0x2)
+        ft._attributes(f / "desktop.ini", 0x6)
+    else:
+        (f / ".directory").write_text(f"[Desktop Entry]\nIcon=./{ft.OLD_PNG}\n")
+        (f / ft.OLD_PNG).write_bytes(b"old")
+    assert ft.dress_folder(f) and not ft.dress_folder(f)
+    assert not (f / ft.OLD_ICO).exists() and not (f / ft.OLD_PNG).exists()
+    assert (f / (ft.FOLDER_ICO if sys.platform == "win32" else ft.FOLDER_PNG)).is_file()
     own = data / "Own"
     own.mkdir()
     mine = own / ("desktop.ini" if sys.platform == "win32" else ".directory")

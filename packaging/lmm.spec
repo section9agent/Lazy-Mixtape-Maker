@@ -21,7 +21,7 @@ if sys.platform == "darwin":            # the Finder looks for file icons in the
     _icons = ROOT / "build" / "filetype-icons"
     _icons.mkdir(parents=True, exist_ok=True)
     for _k in KINDS:
-        shutil.copy(ROOT / "lazy_mixtape_maker" / "assets" / "filetypes" / f"{_k.name}.icns", _icons / f"filetype-{_k.name}.icns")
+        shutil.copy(ROOT / "lazy_mixtape_maker" / "assets" / "icons" / f"{_k.name}.icns", _icons / f"filetype-{_k.name}.icns")
         datas += [(str(_icons / f"filetype-{_k.name}.icns"), ".")]
 # A separate Python with the stem engine (normal download) runs this file, so it must exist as a real file.
 datas += [(str(ROOT / "lazy_mixtape_maker" / "stems_worker.py"), "lazy_mixtape_maker")]

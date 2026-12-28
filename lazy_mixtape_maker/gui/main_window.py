@@ -32,7 +32,7 @@ from .fit import FitTabs
 from .panels import CuePanel, Inspector, ThumbCache, VisualsPanel, fmt_hms, fmt_time
 from .state import AppState
 from .timeline import TimelineWidget, track_color
-from .tasks import TaskMixin, saved_files, size_first
+from .tasks import BOTH, CASSETTE, VHS, TaskMixin, saved_files, size_first
 from .about import AboutDialog
 from .update_ui import UpdateMixin
 from .workers import Worker
@@ -582,13 +582,13 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.time_label.setText(fmt_time(t))
 
     # ------------------------------------------------------------------ tasks
-    def run_task(self, title, fn, on_done):
+    def run_task(self, title, fn, on_done, tape=None, name=""):
         def on_fail(msg):
             if "Cannot find these songs" in msg:
                 self._missing_check(force=True)
                 return True
             return False
-        TaskMixin.run_task(self, title, fn, on_done, on_fail)
+        TaskMixin.run_task(self, title, fn, on_done, on_fail, tape, name)
 
     # --------------------------------------------------------------- songs
     def add_songs_dialog(self):
@@ -812,7 +812,8 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
                 msg += f"\n\nCue sheet: {res['cue']}\nTrack list: {res['tracklist']}"
             QMessageBox.information(self, APP, msg)
 
-        self.run_task("Exporting audio…", lambda cb, cancel: export_session(session, path, cb), done)
+        self.run_task("Exporting audio…", lambda cb, cancel: export_session(session, path, cb), done,
+                      tape=CASSETTE, name=session.name)
 
     def export_cue(self):
         if not self.state.plan.tracks:
@@ -860,7 +861,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
                 if res["warnings"]:
                     msg += "\n\nNote:\n" + "\n".join(res["warnings"])
                 QMessageBox.information(self, APP, msg)
-            self.run_task("Rendering video…", job, done)
+            self.run_task("Rendering video…", job, done, tape=VHS, name=self._mix_name())
         self._size_first(path, go)
 
     def _size_first(self, path, go):
@@ -902,7 +903,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
             box.exec()
             if box.clickedButton() is b:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(out.parent)))
-        self.run_task(f"Making the {author.KINDS[kind]}…", job, done)
+        self.run_task(f"Making the {author.KINDS[kind]}…", job, done, tape=VHS, name=name)
 
     def open_video_preview(self):
         from .video_preview import VideoPreviewWindow
@@ -936,7 +937,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
                 if res["warnings"]:
                     msg += "\n\nNote:\n" + "\n".join(res["warnings"])
                 QMessageBox.information(self, APP, msg)
-            self.run_task("Rendering the mix and the video…", job, done)
+            self.run_task("Rendering the mix and the video…", job, done, tape=BOTH, name=st.session.name)
         self._size_first(vpath, go)
 
     def _use_for_all(self, sid):

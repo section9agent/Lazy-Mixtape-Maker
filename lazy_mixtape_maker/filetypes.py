@@ -14,13 +14,13 @@ from pathlib import Path
 from . import prefs
 
 APP = "Lazy Mixtape Maker"
-REVISION = 1                      # (one more when the icons or what's registered change)
+REVISION = 2                      # (one more when the icons or what's registered change)
 
 
 @dataclass(frozen=True)
 class Kind:
     ext: str
-    name: str                     # of its icon, too: assets/filetypes/<name>.ico
+    name: str                     # of its icon, too: assets/icons/<name>.ico
     about: str
 
     @property
@@ -50,7 +50,8 @@ def assets() -> Path:
 
 
 def icons() -> Path:
-    return assets() / "filetypes"
+    """(Windows remembers a picture by where it is: when they are drawn anew, they need a new place to be seen.)"""
+    return assets() / "icons"
 
 
 def _quiet(cmd) -> bool:
@@ -294,7 +295,8 @@ def note_version() -> bool:
 
 
 # ------------------------------------------------------------------ project folders
-FOLDER_ICO, FOLDER_PNG = ".project-folder.ico", ".project-folder.png"
+FOLDER_ICO, FOLDER_PNG = ".mixtape-folder.ico", ".mixtape-folder.png"
+OLD_ICO, OLD_PNG = ".project-folder.ico", ".project-folder.png"      # the picture up to version 7.7: replaced when it's met
 
 
 def dress_folder(folder) -> bool:
@@ -313,19 +315,23 @@ def dress_folder(folder) -> bool:
         return False
 
 
-def _attributes(path: Path, add: int) -> None:
+def _attributes(path: Path, add: int, only: bool = False) -> None:
     import ctypes
     k = ctypes.WinDLL("kernel32")
     k.GetFileAttributesW.restype = ctypes.c_uint32
     now = k.GetFileAttributesW(ctypes.c_wchar_p(str(path)))
     if now != 0xFFFFFFFF:
-        k.SetFileAttributesW(ctypes.c_wchar_p(str(path)), ctypes.c_uint32(now | add))
+        k.SetFileAttributesW(ctypes.c_wchar_p(str(path)), ctypes.c_uint32(add if only else now | add))
 
 
 def _dress_windows(folder: Path) -> bool:
     ini, ico = folder / "desktop.ini", folder / FOLDER_ICO
     if ini.exists():
-        return False
+        if f"IconResource={OLD_ICO}," not in ini.read_text(encoding="ascii", errors="replace"):
+            return False
+        for old in (ini, folder / OLD_ICO):                  # (hidden files can't be written over)
+            _attributes(old, 0x80, only=True)
+            old.unlink(missing_ok=True)
     if not ico.exists():
         shutil.copyfile(icons() / "folder.ico", ico)
     ini.write_text(f"[.ShellClassInfo]\r\nIconResource={FOLDER_ICO},0\r\nIconFile={FOLDER_ICO}\r\nIconIndex=0\r\n"
@@ -356,7 +362,9 @@ def _mac_icon(icon: Path, on: Path) -> bool:
 def _dress_linux(folder: Path) -> bool:
     d, png = folder / ".directory", folder / FOLDER_PNG
     if d.exists():
-        return False
+        if d.read_text(encoding="utf-8", errors="replace") != f"[Desktop Entry]\nIcon=./{OLD_PNG}\n":
+            return False
+        (folder / OLD_PNG).unlink(missing_ok=True)
     shutil.copyfile(icons() / "folder-256.png", png)
     d.write_text(f"[Desktop Entry]\nIcon=./{FOLDER_PNG}\n", encoding="utf-8")        # KDE (Steam Deck)
     if shutil.which("gio"):                                                         # GNOME and its relatives
