@@ -9,6 +9,9 @@ def main():
         if len(argv) > 2 and argv[2] == "deep":              # ... or analysing them with All-In-One
             sys.exit(stems_worker.deep_main(argv[2:]))
         sys.exit(stems_worker.main(argv[1:]))
+    if len(argv) == 4 and argv[1] == "--finish-update":      # a new version putting itself in place of the old one
+        from . import finish_update
+        sys.exit(finish_update.main(argv[2:]))
     if len(argv) == 1 or argv[1].lower().endswith((".lmm", ".lmv")) or argv[1] == "--gui":
         from .gui import main as gui_main
 

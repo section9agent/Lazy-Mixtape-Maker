@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -181,8 +182,8 @@ def _safe_name(name: str) -> bool:
     return not p.is_absolute() and ".." not in p.parts
 
 
-def extract(archive: Path, into: Path) -> Path:
-    """Unpack the archive and return the folder (or .app) holding the new version."""
+def extract(archive: Path, into: Path, progress=None, cancel=None) -> Path:
+    """Unpack the archive and return the folder (or .app) holding the new version. progress(done, total) where it's known."""
     into.mkdir(parents=True, exist_ok=True)
     s = str(archive)
     if s.endswith(".zip"):
@@ -192,7 +193,13 @@ def extract(archive: Path, into: Path) -> Path:
             with zipfile.ZipFile(archive) as z:
                 if not all(_safe_name(n) for n in z.namelist()):
                     raise UpdateError("The download has unsafe file names.")
-                z.extractall(into)
+                names = z.infolist()
+                for i, m in enumerate(names):
+                    if cancel and cancel():
+                        raise UpdateError("Cancelled")
+                    z.extract(m, into)
+                    if progress:
+                        progress(i + 1, len(names))
     else:
         with tarfile.open(archive) as t:
             for m in t.getmembers():
@@ -216,22 +223,24 @@ def install_target() -> Path | None:
     t = exe.parents[2] if sys.platform == "darwin" else exe.parent
     if sys.platform == "darwin" and t.suffix != ".app":
         return None
-    return t if os.access(t.parent if sys.platform == "darwin" else t, os.W_OK) else None
+    return t if _can_write(t.parent if sys.platform == "darwin" else t) else None
+
+
+def _can_write(folder: Path) -> bool:
+    """Tried for real: on Windows os.access says yes to folders such as Program Files."""
+    try:
+        with tempfile.TemporaryFile(dir=folder):
+            return True
+    except OSError:
+        return False
 
 
 def helper_script(new_root: Path, target: Path, pid: int, work: Path) -> tuple[Path, list[str]]:
-    """Write the little script that waits for the app to close, swaps the files and starts the new version."""
+    """What waits for the app to close, swaps the files and starts the new version: (file, command to start it)."""
     work.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        s = work / "update.bat"
-        exe = target / "LazyMixtapeMaker.exe"
-        s.write_text(
-            "@echo off\r\n"
-            f":wait\r\ntasklist /FI \"PID eq {pid}\" 2>NUL | find \"{pid}\" >NUL\r\n"
-            "if not errorlevel 1 (ping -n 2 127.0.0.1 >NUL & goto wait)\r\n"
-            f"robocopy \"{new_root}\" \"{target}\" /E /R:10 /W:2 /NFL /NDL /NJH /NJS >NUL\r\n"
-            f"start \"\" \"{exe}\"\r\n", encoding="utf-8")
-        return s, ["cmd", "/c", str(s)]
+    if sys.platform == "win32":                                  # (no script: the new version does it, with a window)
+        exe = new_root / "LazyMixtapeMaker.exe"
+        return exe, [str(exe), "--finish-update", str(target), str(pid)]
     s = work / "update.sh"
     if sys.platform == "darwin":
         body = (f'n=0; while kill -0 {pid} 2>/dev/null && [ $n -lt 1200 ]; do sleep 0.5; n=$((n+1)); done\n'
@@ -252,7 +261,10 @@ def helper_script(new_root: Path, target: Path, pid: int, work: Path) -> tuple[P
 def launch_helper(cmd: list[str]) -> None:
     kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
     if sys.platform == "win32":
-        kw["creationflags"] = 0x00000008 | 0x00000200       # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        # Never DETACHED_PROCESS with console tools: each opens a black window of its own and gets no input or output.
+        kw["creationflags"] = 0x08000000 | 0x00000200       # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+        kw["cwd"] = str(Path(cmd[0]).parent)                # (not in the folder that's about to be replaced)
+        kw["env"] = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     else:
         kw["start_new_session"] = True
     subprocess.Popen(cmd, **kw)

@@ -4,13 +4,14 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox, QProgressDialog
 
-from .. import __version__, updater
+from .. import __version__, finish_update, updater
 
 
 class CheckThread(QThread):
@@ -26,6 +27,7 @@ class CheckThread(QThread):
 
 class InstallThread(QThread):
     progress = Signal(int, int)
+    unpacking = Signal(int, int)
     ready = Signal(str, str)       # new version's folder, work folder
     failed = Signal(str)
 
@@ -36,7 +38,7 @@ class InstallThread(QThread):
     def run(self):
         try:
             arc = updater.download(self.up, self.work, lambda d, t: self.progress.emit(d, t), lambda: self.cancelled)
-            new_root = updater.extract(arc, self.work / "new")
+            new_root = updater.extract(arc, self.work / "new", lambda d, t: self.unpacking.emit(d, t), lambda: self.cancelled)
             self.ready.emit(str(new_root), str(self.work))
         except Exception as e:  # noqa: BLE001
             self.failed.emit(str(e))
@@ -47,6 +49,8 @@ class UpdateMixin:
         self._upd_thread = None
         self._upd_manual = False
         QTimer.singleShot(5000, self._auto_update_check)
+        if updater.install_target() is not None:
+            QTimer.singleShot(15000, lambda: threading.Thread(target=finish_update.clean_up, daemon=True).start())
 
     def _auto_update_check(self):
         if updater.due():
@@ -103,12 +107,20 @@ class UpdateMixin:
         dlg = self._upd_dlg = QProgressDialog("Downloading the update…", "Cancel", 0, 100, self)
         dlg.setWindowTitle("Updating")
         dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)                    # (it stays while the download is being unpacked)
+        dlg.setAutoReset(False)
         t = self._upd_install = InstallThread(up, work, self)
         t.progress.connect(lambda d, tot: dlg.setValue(int(d * 100 / tot)) if tot else dlg.setValue(0))
+        t.unpacking.connect(lambda d, tot: self._show_unpacking(dlg, d, tot))
         dlg.canceled.connect(lambda: setattr(t, "cancelled", True))
         t.ready.connect(lambda new, w: self._finish_install(new, w, dlg))
         t.failed.connect(lambda m: self._install_failed(m, dlg, work))
         t.start()
+
+    def _show_unpacking(self, dlg, done, total):
+        if dlg.labelText() != "Unpacking the update…":
+            dlg.setLabelText("Unpacking the update…")
+        dlg.setValue(int(done * 100 / max(1, total)))
 
     def _install_failed(self, msg, dlg, work):
         dlg.close()

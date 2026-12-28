@@ -692,7 +692,8 @@ The visuals need OpenGL 3.3. The app tries the normal route, then EGL (also with
 
 - **Help > Check for updates…** checks right now.
 - **Help > Check for updates automatically** (also a checkbox in the About window) is on by default. It looks a few seconds after the app starts, at most every six hours. **Untick it to turn updating off completely**: the app then never contacts GitHub on its own.
-- When a newer version exists you are asked: **Install and restart** (downloads the build for your system, closes the app, swaps the files and starts the new version), **Later**, or **Skip this version**. You are asked to save first if you have unsaved changes. Your settings, saved visuals and sessions are not touched.
+- When a newer version exists you are asked: **Install and restart** (downloads and unpacks the build for your system, closes the app, puts the new version in its place and starts it), **Later**, or **Skip this version**. You are asked to save first if you have unsaved changes. Your settings, saved visuals and sessions are not touched. On Windows a small window shows the progress; if something goes wrong there, your old version is kept.
+- **Windows, version 7.5 and older:** the updater in those versions stops at a black window and never finishes. Close that window and download the new version once from the releases page; from 7.5.1 on it works
 - Only releases that have been *published* count (drafts are invisible). Everything goes over HTTPS to github.com only.
 - A copy run from source (`python -m lazy_mixtape_maker`) never checks on its own, and where the app folder isn't writable the button opens the download page instead.
 
