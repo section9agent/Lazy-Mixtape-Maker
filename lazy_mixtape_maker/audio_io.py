@@ -350,39 +350,49 @@ def go_gently(pid: int) -> None:
 
 
 class Writer:
-    """An audio file written a stretch at a time: wav = 24-bit, flac = 24-bit (max compression), mp3 = 320 kbps CBR.
-    `frames`: about how long it will be at most (a WAV over 4 GB has to be an RF64, and that's settled at the start)."""
+    """An audio file written a stretch at a time, in any of the formats in formats.py. `quality`: which one, as formats.find
+    takes it (without it: 24-bit, or 320 kbps for an mp3). `frames`: about how long it will be at most (a WAV over 4 GB has to be
+    an RF64, and that's settled at the start)."""
 
-    def __init__(self, path, sr: int = SR, channels: int = 2, frames: int = 0, metadata: dict | None = None):
+    def __init__(self, path, sr: int = SR, channels: int = 2, frames: int = 0, metadata: dict | None = None, quality: str | None = None):
+        from . import formats
         self.path, self.sr, self.channels = Path(path), sr, channels
         self.frames = 0                   # written so far
         self._file = self._proc = self._err = None
-        ext = self.path.suffix.lower()
-        if ext == ".wav":                 # a plain WAV can't be over 4 GB (about 6 3/4 hours at 24-bit): RF64 can
-            fmt = "RF64" if frames * channels * 3 + 1024 >= WAV_LIMIT else "WAV"
-            self._file = sf.SoundFile(str(self.path), "w", sr, channels, subtype="PCM_24", format=fmt)
-        elif ext == ".flac":
-            self._file = sf.SoundFile(str(self.path), "w", sr, channels, subtype="PCM_24", format="FLAC",
-                                      compression_level=1.0)
-        elif ext == ".mp3":
+        try:
+            self.format, q = formats.find(path, quality)
+        except ValueError as e:
+            raise AudioError(str(e)) from None
+        self._coarse = np.random.default_rng(0) if q.bits == 16 else None      # rounded to 16 bits: see write()
+        size = frames * channels * q.bits // 8 + 4096
+        if self.format.key == "wav":      # a plain WAV can't be over 4 GB (about 6 3/4 hours at 24-bit): RF64 can
+            self._file = sf.SoundFile(str(self.path), "w", sr, channels, subtype="FLOAT" if q.bits == 32 else f"PCM_{q.bits}",
+                                      format="RF64" if size >= WAV_LIMIT else "WAV")
+        elif self.format.key == "flac":
+            self._file = sf.SoundFile(str(self.path), "w", sr, channels, subtype=f"PCM_{q.bits}", format="FLAC", compression_level=1.0)
+        else:
+            if self.format.key == "aiff" and size >= WAV_LIMIT:
+                raise AudioError("This mix is too long for an AIFF file, which can't be over 4 GB. Choose WAV or FLAC instead.")
             cmd = [ffmpeg(), "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(channels),
-                   "-i", "-", "-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"]
+                   "-i", "-", "-c:a", self.format.encoder, *q.ffmpeg, *self.format.ffmpeg]
             for k, v in (metadata or {}).items():
                 cmd += ["-metadata", f"{k}={v}"]
             self._err = tempfile.TemporaryFile()
             self._proc = subprocess.Popen(cmd + [str(self.path)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                           stderr=self._err, **_no_window())
-        else:
-            raise AudioError(f"Unsupported output format '{ext}'. Use .wav, .mp3 or .flac.")
 
     def write(self, audio: np.ndarray) -> None:
         """(channels, n) float samples, following on from the last."""
         b = np.ascontiguousarray(np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0).T)
+        if self._coarse is not None:      # a little noise before rounding keeps quiet parts and fades smooth
+            r = self._coarse
+            b = np.clip(np.rint(b * 32768 + r.random(b.shape, np.float32) - r.random(b.shape, np.float32)), -32768, 32767)
+            b = b.astype(np.int16) if self._proc is None else np.ascontiguousarray(b / 32768, dtype=np.float32)
         if self._proc is not None:
             try:
                 self._proc.stdin.write(b)
             except (BrokenPipeError, OSError):
-                raise AudioError(f"mp3 encode failed: {self._said()}") from None
+                raise AudioError(f"{self.format.name} encode failed: {self._said()}") from None
         else:
             self._file.write(b)
         self.frames += len(b)
@@ -408,7 +418,7 @@ class Writer:
             said = self._err.read().decode(errors="replace")[:400]
             self._err.close()
             if code != 0:
-                raise AudioError(f"mp3 encode failed: {said}")
+                raise AudioError(f"{self.format.name} encode failed: {said}")
 
     def discard(self) -> None:
         """It isn't wanted after all (cancelled, or something went wrong): stop, and delete what there is of it."""
@@ -457,12 +467,11 @@ class Sound:
         self._f.close()
 
 
-def write_audio(path, audio, sr: int = SR, metadata: dict | None = None) -> None:
-    """Write (2, n) float audio (an array or a Sound). wav = 24-bit, flac = 24-bit (max compression),
-    mp3 = 320 kbps CBR."""
+def write_audio(path, audio, sr: int = SR, metadata: dict | None = None, quality: str | None = None) -> None:
+    """Write (2, n) float audio (an array or a Sound). quality: see Writer."""
     n = audio.shape[1]
     step = 30 * sr                        # written half a minute at a time: a long mix is never copied whole
-    w = Writer(path, sr, audio.shape[0], n, metadata)
+    w = Writer(path, sr, audio.shape[0], n, metadata, quality)
     try:
         for a in range(0, n, step):
             w.write(audio[:, a:a + step])

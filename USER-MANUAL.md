@@ -292,19 +292,29 @@ The AI picks effects too (you can turn that off in Generate mix). Its choices ar
 
 ## 9. Exporting audio and the cue sheet
 
-**Export audio** (Ctrl+E) saves the finished mix as:
+**Export audio** (Ctrl+E) first asks which format you'd like and how good it should be, and shows about how big the file will be. Then you choose where to save it. It remembers your last choice, and the quality you use for each format.
 
-| Format | Quality |
-|---|---|
-| **WAV** | 24-bit |
-| **MP3** | 320 kbps |
-| **FLAC** | 24-bit, best (maximum) compression |
+| Smaller files | Quality | Good for |
+|---|---|---|
+| **MP3** | 320, 256, 192 or 128 kbps, or V0 (about 245 kbps, more where the music needs it) | Everything: it plays anywhere |
+| **M4A (AAC)** | 320, 256, 192 or 128 kbps | Phones, cars, Apple devices. Sounds better than an MP3 of the same size |
+| **OGG Vorbis** | About 320, 256, 192 or 128 kbps | Games, Linux, open formats |
+| **Opus** | 256, 192, 128 or 96 kbps | The best sound for a very small file. Older players and cars may not know it |
+
+| Full quality | Quality | Good for |
+|---|---|---|
+| **WAV** | 24-bit, 16-bit or 32-bit float | Any music program, burning CDs (16-bit), more editing (32-bit float) |
+| **FLAC** | 24-bit or 16-bit | The same sound as WAV in a smaller file |
+| **Apple Lossless** | 24-bit or 16-bit | The same, for Apple Music and iPhone |
+| **AIFF** | 24-bit or 16-bit | DJ gear and Mac music programs |
+
+**Export mix + video** asks the same for its audio file. So does **Export** in the Mashup Studio.
 
 Long mixes are fine: the mix is saved straight into its file as it's made, a few seconds at a time, so a mix of several hours needs no more memory than a short one, and no disk space besides the file itself.
 
-While it's being made, the file is called `name.part.flac` (or `.wav`, `.mp3`); it gets its real name when it's finished. So if you cancel, or something goes wrong, the export you made earlier under that name is still there. If that one happens to be open in a player when the new one is finished, the new one is saved beside it as `name (2)`.
+While it's being made, the file is called `name.part.flac` (or whichever ending it has); it gets its real name when it's finished. So if you cancel, or something goes wrong, the export you made earlier under that name is still there. If that one happens to be open in a player when the new one is finished, the new one is saved beside it as `name (2)`.
 
-A WAV longer than about 6¾ hours is too big for the ordinary WAV format (4 GB), so it's saved as **RF64**, the WAV format for big files, which current audio software reads. MP3 and FLAC have no such limit.
+A WAV longer than about 6¾ hours is too big for the ordinary WAV format (4 GB), so it's saved as **RF64**, the WAV format for big files, which current audio software reads. An AIFF can't be that long at all: the app says so, and you can choose another format. The others have no such limit.
 
 Along with the audio, a **.cue** file and a plain-text **track list** are saved next to it, with a track break where each song comes in. Use **Cue sheet** (bottom tab) to see the list, **Copy track list** to paste it somewhere, or **Save cue sheet…** to save it on its own.
 
@@ -703,6 +713,7 @@ The same program works from a terminal (`lmm` below stands for the app's program
 ```
 lmm mix songs/ -o mix.flac --session mix.lmm       analyse, mix and write a cue sheet
 lmm mix songs/ -o clips.mp3 --mode clips            short highlight clips
+lmm mix songs/ -o mix.m4a --quality 192             any format: .wav .flac .aiff .mp3 .m4a .ogg .opus (--quality alac: lossless .m4a)
 lmm show mix.lmm                                    print tracklist, transitions, effects
 lmm render mix.lmm -o again.wav --library "D:/Music"
 lmm video mix.lmm -o mix.mp4 --mode random          add --no-overlay to hide the card

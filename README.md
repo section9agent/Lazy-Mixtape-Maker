@@ -6,7 +6,7 @@ An offline auto-DJ for your own music. Point it at a folder of songs and it work
 **tempo, key and parts** (intro / verse / chorus / bridge / outro), puts the songs in a smooth order,
 **beat-matches and key-matches** them, and blends the lot into one seamless mixtape, with a
 **cue sheet** marking where each song begins. Then you can fix anything you don't like, save the
-session, and export audio (WAV / MP3 320 / FLAC), an **MP4 video** with Shadertoy visuals, and a **DVD or Blu-ray**
+session, and export audio (WAV, FLAC, Apple Lossless, AIFF, MP3, M4A, OGG or Opus), an **MP4 video** with Shadertoy visuals, and a **DVD or Blu-ray**
 with a menu (50 styles) and a chapter for every song.
 
 Everything runs on your computer. Nothing is uploaded and no internet is needed (going online is optional:

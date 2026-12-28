@@ -7,7 +7,7 @@ from .analysis import SongAnalysis
 from .audio_io import SR
 from .plan import MixPlan, timeline
 
-_FILE_TYPES = {".wav": "WAVE", ".mp3": "MP3", ".flac": "FLAC"}
+_FILE_TYPES = {".wav": "WAVE", ".mp3": "MP3", ".flac": "FLAC", ".aiff": "AIFF", ".aif": "AIFF"}
 
 
 def _cue_time(seconds: float) -> str:

@@ -5,7 +5,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import audio_io, cue as cuemod
+from . import audio_io, cue as cuemod, formats
 from .analysis import analyze_file
 from .plan import MixSettings, plan_mix
 from .render import save_mix
@@ -66,17 +66,17 @@ def new_session(files, settings: MixSettings | None = None, progress=None, name=
     return Session(library=lib, plan=plan, paths=paths, name=name), errors
 
 
-def export_session(session: Session, out_path, progress=None, write_cue: bool = True, audio=None) -> dict:
+def export_session(session: Session, out_path, progress=None, write_cue: bool = True, audio=None, quality: str | None = None) -> dict:
     """Save the mix as audio, with its cue sheet. It's rendered straight into the file, however long it is, unless
-    it has been rendered already (`audio`: an array, or an audio_io.Sound)."""
+    it has been rendered already (`audio`: an array, or an audio_io.Sound). quality: see audio_io.Writer."""
     out_path = Path(out_path)
     notes: list = []
     meta = {"title": session.name, "artist": "Lazy Mixtape Maker"}
     if audio is None:
         out_path, seconds = save_mix(session.plan, session.library, session.paths, out_path, progress=progress,
-                                     notes=notes, metadata=meta)
+                                     notes=notes, metadata=meta, quality=quality)
     else:
-        audio_io.write_audio(out_path, audio, metadata=meta)
+        audio_io.write_audio(out_path, audio, metadata=meta, quality=quality)
         seconds = audio.shape[1] / audio_io.SR
     result = {"audio": str(out_path), "seconds": seconds, "notes": notes}
     if write_cue:
@@ -90,23 +90,24 @@ def export_session(session: Session, out_path, progress=None, write_cue: bool = 
 
 
 def export_both(session: Session, audio_path, video_path, video_settings=None, shaders=None, progress=None,
-                cancel=None, write_cue: bool = True, rates: dict | None = None) -> dict:
+                cancel=None, write_cue: bool = True, rates: dict | None = None, quality: str | None = None) -> dict:
     """Render the mix once, save it as audio (plus cue sheet) and use the same render for the video (rates: what
     video.estimate_video found)."""
     from .video import Cancelled, render_video, work_folder
 
     say = progress or (lambda msg, frac: None)
-    lossless = Path(audio_path).suffix.lower() in (".wav", ".flac")
+    fmt, q = formats.find(audio_path, quality)
+    whole = fmt.key in ("wav", "flac") and q.bits > 16
     with work_folder(video_path) as tmp:
-        if lossless:                                       # (the file just saved is the video's soundtrack too)
-            res = export_session(session, audio_path, lambda m, f: say(m, 0.36 * f), write_cue)
+        if whole:                                       # (the file just saved is the video's soundtrack too)
+            res = export_session(session, audio_path, lambda m, f: say(m, 0.36 * f), write_cue, quality=quality)
             sound = audio_io.Sound(res["audio"])
-        else:                                              # an mp3: the video gets the mix itself, not a copy of a copy
+        else:                                              # an mp3, say: the video gets the mix itself, not a copy of a copy
             notes: list = []
             path, _ = save_mix(session.plan, session.library, session.paths, tmp / "mix.wav",
                                progress=lambda m, f: say(m, 0.34 * f), notes=notes)
             sound = audio_io.Sound(path)
-            res = export_session(session, audio_path, write_cue=write_cue, audio=sound)
+            res = export_session(session, audio_path, write_cue=write_cue, audio=sound, quality=quality)
             res["notes"] = notes
         try:
             if cancel and cancel():

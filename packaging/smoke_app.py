@@ -36,7 +36,7 @@ def disc(app: str, work: Path, env: dict) -> bool:
         print("disc: something was left out of the package; ffmpeg:", ffmpeg)
         return False
     can = subprocess.run([str(ffmpeg[0]), "-hide_banner", "-encoders"], capture_output=True, text=True).stdout.split()
-    need = ["mpeg2video", "ac3", "pcm_dvd", "pcm_bluray", "libx264", "libx264rgb", "aac"]
+    need = ["mpeg2video", "ac3", "pcm_dvd", "pcm_bluray", "libx264", "libx264rgb", "aac", "alac", "libmp3lame", "libvorbis", "libopus", "pcm_s16be", "pcm_s24be"]
     print("ffmpeg:", ffmpeg[0].name, "missing:", [n for n in need if n not in can])
     if any(n not in can for n in need):
         return False

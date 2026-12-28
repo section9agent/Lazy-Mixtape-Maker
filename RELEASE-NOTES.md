@@ -1,20 +1,19 @@
-# Lazy Mixtape Maker 7.8
+# Lazy Mixtape Maker 7.9
 
-A real logo, new icons, and a render window worth watching.
+Export your mix in the format you want, without hunting for it.
 
-## A new look
-- **The logo:** chrome letters over three strips of tape. It's the same everywhere now: the app's About window, the installer, the manual and the GitHub page.
-- **New icons** for the app, its file types and project folders. Project folders with the old icon get the new one the next time you open or save the project (on macOS, only new project folders do).
-- The app itself looks and works the way it did.
+## Pick a format
+**Export audio** now asks which format you'd like before it asks where to save. MP3 and FLAC used to hide in the "Save as type" list of the save window; now they're right there, with more beside them:
 
-## The render window
-- **Sound:** a cassette winds along with the work. When it's done, a marker writes the mix's name on its label.
-- **Video, DVD and Blu-ray:** a video tape does the same. When it's done, it's rewound and slid into a sleeve with the mix's name on the cover.
-- **Export both:** both tapes, one after the other.
-- Your file is already saved when the last bit plays. **Skip** (or Esc) goes straight to the message.
+- **Smaller files:** MP3, M4A (AAC), OGG Vorbis, Opus
+- **Full quality:** WAV, FLAC, Apple Lossless, AIFF
+
+You also choose the quality (an MP3 from 128 to 320 kbps, or 16-bit instead of 24-bit, for example), and it shows about how big the file will be. It remembers what you picked for next time.
+
+**Export mix + video** and the **Mashup Studio** ask the same way. On the command line there's a new `--quality` option.
 
 ## Installing
-- **Windows:** download **Windows-Setup.exe** and run it over the old version. No administrator needed. Your settings, visuals and projects stay.
+- **Windows:** download **Windows-Setup.exe** and run it over the old version, or let the app update itself. No administrator needed. Your settings, visuals and projects stay.
 - **macOS:** open the **.dmg** and drag the app into Applications.
 - **Linux and Steam Deck:** unpack the .tar.gz.
 

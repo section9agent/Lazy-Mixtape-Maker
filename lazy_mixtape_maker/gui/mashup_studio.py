@@ -22,7 +22,6 @@ from .tasks import APP, CASSETTE, TaskMixin
 
 FILTER = "Mashup (*.lmmash)"
 AUDIO_FILTER = "Music (*.mp3 *.wav *.flac *.m4a *.ogg *.aiff *.aif)"
-EXPORT_FILTER = "WAV (*.wav);;FLAC (*.flac);;MP3 (*.mp3)"
 STEM_COLORS = {"vocals": "#ef6f9a", "drums": "#f2a541", "bass": "#4cc9f0", "other": "#7fc8a9"}
 SONG_TINT = ("#1b2233", "#2a1b2c")
 LANE_H = 44
@@ -1050,15 +1049,9 @@ class MashupStudio(TaskMixin, QMainWindow):
         else:
             use()
 
-    def _ask_export(self, title: str):
-        f, flt = QFileDialog.getSaveFileName(self, title, str(self._start_dir() / (self.m.name + ".wav")),
-                                             EXPORT_FILTER)
-        if not f:
-            return None
-        p = Path(f)
-        if p.suffix.lower() not in (".wav", ".flac", ".mp3"):
-            p = p.with_suffix("." + flt.split("*.")[1].split(")")[0])
-        return p
+    def _ask_export(self, title: str, only=None):
+        from .format_dialog import ask_audio_file
+        return ask_audio_file(self, title, self._start_dir(), self.m.name, mm.length(self.m, self.lib), only)
 
     def export(self, then=None):
         if not self.m.ready() or not self.m.clips:
@@ -1066,13 +1059,13 @@ class MashupStudio(TaskMixin, QMainWindow):
         out = self._ask_export("Export mashup")
         if out is None:
             return
-        self._export_to(out, then)
+        self._export_to(*out, then=then)
 
-    def _export_to(self, out: Path, then=None):
+    def _export_to(self, out: Path, quality: str | None = None, then=None):
         m, lib, paths, rd = mm.Mashup.from_dict(self.snapshot()), self.lib, self.paths, self.renderer
 
         def job(cb, cancel):
-            return mm.export(m, lib, paths, out, progress=cb, renderer=rd)
+            return mm.export(m, lib, paths, out, progress=cb, renderer=rd, quality=quality)
 
         def done(res):
             self.statusBar().showMessage(f"Saved {res['audio']} ({fmt_time(res['seconds'])})", 8000)
@@ -1083,10 +1076,10 @@ class MashupStudio(TaskMixin, QMainWindow):
     def add_to_mix(self):
         if self.main is None or not self.m.ready() or not self.m.clips:
             return
-        out = self._ask_export("Save the mashup to add it to the mix")
+        out = self._ask_export("Save the mashup to add it to the mix", ("wav", "flac", "alac", "mp3", "m4a"))     # (what a mix can be made of)
         if out is None:
             return
-        self._export_to(out, then=lambda path: (self.main.add_files([path]),
+        self._export_to(*out, then=lambda path: (self.main.add_files([path]),
                                                self.statusBar().showMessage("Added to the mix.", 6000)))
 
     def closeEvent(self, ev):

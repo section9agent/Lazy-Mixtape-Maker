@@ -790,19 +790,26 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
             self.settings.setValue("last_export_dir", str(Path(path).parent))
         return Path(path), chosen
 
+    def _ask_audio(self, title):
+        """The format, then the file, of an audio export. -> (file, quality) or None."""
+        from .. import project
+        from .format_dialog import ask_audio_file
+        here = project.default_dir(project.EXPORTS)          # a saved project renders into its exports folder
+        r = ask_audio_file(self, title, here or str(self.settings.value("last_export_dir", "")), self._mix_name(), self._mix_seconds())
+        if r and here is None:
+            self.settings.setValue("last_export_dir", str(r[0].parent))
+        return r
+
     def _mix_name(self) -> str:
         return (self.state.file.stem if self.state.file else self.state.session.name).replace("/", "-")
 
     def export_audio(self):
         if not self.state.plan.tracks or self._missing_check():
             return
-        r = self._ask_save("Export the mix", "WAV (*.wav);;MP3 320 kbps (*.mp3);;FLAC, best quality (*.flac)",
-                           self._mix_name() + ".wav")
+        r = self._ask_audio("Export the mix")
         if not r:
             return
-        path, chosen = r
-        if path.suffix.lower() not in (".wav", ".mp3", ".flac"):
-            path = path.with_suffix({"MP3": ".mp3", "FLAC": ".flac"}.get(chosen.split()[0], ".wav"))
+        path, quality = r
         session = self.state.session
         session.name = self._mix_name()
 
@@ -812,7 +819,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
                 msg += f"\n\nCue sheet: {res['cue']}\nTrack list: {res['tracklist']}"
             QMessageBox.information(self, APP, msg)
 
-        self.run_task("Exporting audio…", lambda cb, cancel: export_session(session, path, cb), done,
+        self.run_task("Exporting audio…", lambda cb, cancel: export_session(session, path, cb, quality=quality), done,
                       tape=CASSETTE, name=session.name)
 
     def export_cue(self):
@@ -915,20 +922,17 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
     def export_both_files(self):
         if not self.state.plan.tracks or self._missing_check() or not self._can_draw():
             return
-        r = self._ask_save("Export the mix and the video (pick the audio file name)",
-                           "WAV (*.wav);;MP3 320 kbps (*.mp3);;FLAC, best quality (*.flac)", self._mix_name() + ".wav")
+        r = self._ask_audio("Export the mix and the video")
         if not r:
             return
-        apath, chosen = r
-        if apath.suffix.lower() not in (".wav", ".mp3", ".flac"):
-            apath = apath.with_suffix({"MP3": ".mp3", "FLAC": ".flac"}.get(chosen.split()[0], ".wav"))
+        apath, quality = r                                   # (the video goes beside it, with the same name)
         vpath = apath.with_suffix(".mp4")
         st = self.state
         st.session.name = self._mix_name()
 
         def go(rates):
             def job(cb, cancel):
-                return export_both(st.session, apath, vpath, st.video, st.shaders, progress=cb, cancel=cancel, rates=rates)
+                return export_both(st.session, apath, vpath, st.video, st.shaders, progress=cb, cancel=cancel, rates=rates, quality=quality)
 
             def done(res):
                 msg = (f"Saved {res['audio']}\nSaved {saved_files(res)}\nLength {fmt_time(res['seconds'])}")

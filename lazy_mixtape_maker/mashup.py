@@ -528,8 +528,8 @@ class Renderer:
         return out
 
 
-def export(m: Mashup, lib: dict, paths: dict, out_path, progress=None, renderer: Renderer | None = None) -> dict:
+def export(m: Mashup, lib: dict, paths: dict, out_path, progress=None, renderer: Renderer | None = None, quality: str | None = None) -> dict:
     from .audio_io import write_audio
     audio = (renderer or Renderer()).render(m, lib, paths, progress)
-    write_audio(out_path, audio, metadata={"title": m.name, "artist": "Lazy Mixtape Maker"})
+    write_audio(out_path, audio, metadata={"title": m.name, "artist": "Lazy Mixtape Maker"}, quality=quality)
     return {"audio": str(out_path), "seconds": audio.shape[1] / SR}

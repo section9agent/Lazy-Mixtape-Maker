@@ -782,8 +782,8 @@ def render_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str
 
 
 def save_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str], out_path, sr: int = SR, progress=None,
-             notes: list | None = None, metadata: dict | None = None) -> tuple[Path, float]:
-    """Render the mix straight into an audio file (.wav, .flac or .mp3), whatever its length. Returns (file, seconds).
+             notes: list | None = None, metadata: dict | None = None, quality: str | None = None) -> tuple[Path, float]:
+    """Render the mix straight into an audio file, whatever its length. Returns (file, seconds). quality: see audio_io.Writer.
     The file appears when it's finished: if that's stopped or fails, one that was there before stays as it was.
     (Should the old file be in use by then, the new one goes beside it as "name (2)" rather than being lost.)"""
     out_path = Path(out_path)
@@ -793,7 +793,7 @@ def save_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str],
     slots = timeline(plan, sr)
     frames = (slots[-1].end if slots else 0) + int(fxmod.TAIL_SECONDS * sr)
     part = out_path.with_name(f"{out_path.stem}.part{out_path.suffix}")
-    w = audio_io.Writer(part, sr, 2, frames, metadata)
+    w = audio_io.Writer(part, sr, 2, frames, metadata, quality)
     try:
         for x in mix_blocks(plan, lib, paths, sr, progress, notes):
             w.write(x)

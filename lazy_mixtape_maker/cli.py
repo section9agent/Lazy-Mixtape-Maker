@@ -12,6 +12,9 @@ from .plan import MixSettings, recompute
 from .session import Session, load_session, relink, save_session
 
 
+QUALITY_HELP = "kbps (320, 256, 192…; v0 for an mp3) or bits (24, 16; 32 for a wav); alac makes an .m4a lossless (alac:16 in 16 bits)"
+
+
 def _progress():
     last = [""]
 
@@ -82,6 +85,7 @@ def cmd_show(args):
 
 
 def cmd_mix(args):
+    _check_format(args)
     from .playlist import expand_inputs
     files, from_playlist, missing = expand_inputs(args.inputs)
     for m in missing:
@@ -102,7 +106,7 @@ def cmd_mix(args):
         print(f"\nSkipped {f}: {e}", file=sys.stderr)
     if args.session:
         save_session(session, args.session)
-    res = export_session(session, args.output, cb)
+    res = export_session(session, args.output, cb, quality=args.quality)
     _done()
     print(f"Mix written: {res['audio']}  ({_fmt(res['seconds'])})")
     if "cue" in res:
@@ -111,13 +115,22 @@ def cmd_mix(args):
         print(f"Session:     {args.session}")
 
 
+def _check_format(args):
+    from . import formats
+    try:
+        formats.find(args.output, args.quality)
+    except ValueError as e:
+        sys.exit(str(e))
+
+
 def cmd_render(args):
+    _check_format(args)
     s = load_session(args.session, args.library or [])
     miss = s.missing()
     if miss:
         sys.exit("Cannot find: " + ", ".join(a.title for a in miss) + "\nUse --library <folder> to point at your copy of the songs.")
     cb = _progress()
-    res = export_session(s, args.output, cb)
+    res = export_session(s, args.output, cb, quality=args.quality)
     _done()
     print(f"Mix written: {res['audio']}  ({_fmt(res['seconds'])})")
     for note in res.get("notes", []):
@@ -381,7 +394,8 @@ def build_parser():
 
     m = sub.add_parser("mix", help="analyse songs and generate a mix")
     m.add_argument("inputs", nargs="+", help="audio files, folders and/or playlists (.m3u .m3u8 .pls .xspf; a playlist is mixed in its own order)")
-    m.add_argument("-o", "--output", required=True, help="output file: .wav, .mp3 (320k) or .flac")
+    m.add_argument("-o", "--output", required=True, help="output file: .wav, .flac, .aiff, .mp3, .m4a, .ogg or .opus")
+    m.add_argument("--quality", help=QUALITY_HELP)
     m.add_argument("--session", help="also save an editable session file (.lmm)")
     m.add_argument("--name", help="mix title")
     m.add_argument("--mode", choices=["full", "clips"], default="full",
@@ -403,7 +417,8 @@ def build_parser():
 
     r = sub.add_parser("render", help="render a saved session to audio")
     r.add_argument("session")
-    r.add_argument("-o", "--output", required=True)
+    r.add_argument("-o", "--output", required=True, help="output file: .wav, .flac, .aiff, .mp3, .m4a, .ogg or .opus")
+    r.add_argument("--quality", help=QUALITY_HELP)
     r.add_argument("--library", action="append", help="folder containing your copy of the songs (repeatable)")
     r.set_defaults(fn=cmd_render)
 
