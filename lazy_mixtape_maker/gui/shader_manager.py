@@ -520,12 +520,13 @@ class ShaderManager(WhenSeen, QWidget):
             e.acceptProposedAction()
             QTimer.singleShot(0, lambda: self.import_files(paths))
 
-    def restore(self):
-        d = str(QSettings().value("last_export_dir", ""))
-        path, _ = QFileDialog.getOpenFileName(self, "Import a visuals backup", d,
-                                              "Shader backup (*.lmmshaders *.json)")
+    def restore(self, path=None):
         if not path:
-            return
+            d = str(QSettings().value("last_export_dir", ""))
+            path, _ = QFileDialog.getOpenFileName(self, "Import a visuals backup", d,
+                                                  "Shader backup (*.lmmshaders *.json)")
+            if not path:
+                return
         try:
             added, have = self.shaders.restore(path)
         except (OSError, ValueError) as e:

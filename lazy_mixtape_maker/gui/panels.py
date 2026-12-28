@@ -652,7 +652,9 @@ class TrackVisualTab(_Tab):
         clip = QHBoxLayout()
         self.b_clip = QPushButton("Use a video clip…")
         self.b_clip.setToolTip("Show a video file (looped) instead of a visual while this song plays")
-        clip.addWidget(self.b_clip); clip.addStretch(1)
+        self.b_youtube = QPushButton("Find a video on YouTube…")
+        self.b_youtube.setToolTip("Search YouTube for this song's music video, and download the one you pick into the project's clips folder")
+        clip.addWidget(self.b_clip); clip.addWidget(self.b_youtube); clip.addStretch(1)
         lay.addLayout(clip)
         from .fit import video_fit_combo
         fitrow = QHBoxLayout()
@@ -725,6 +727,7 @@ class TrackVisualTab(_Tab):
         lay.addStretch(1)
         self.combo.currentIndexChanged.connect(self._choose)
         self.b_clip.clicked.connect(self._choose_clip)
+        self.b_youtube.clicked.connect(self._find_on_youtube)
         thumbs.updated.connect(self._thumb)
         state.library_changed.connect(self.touch)
         self._listed = None                           # what the list of visuals was made from
@@ -744,7 +747,8 @@ class TrackVisualTab(_Tab):
     def _refresh(self):
         t = self.state.selected_track()
         self._shown = None
-        self.combo.setEnabled(t is not None)
+        for w in (self.combo, self.b_clip, self.b_youtube):
+            w.setEnabled(t is not None)
         if t is None:
             self.timing.hide()
         path = self.state.paths.get(t.song_id) if t is not None else None
@@ -976,6 +980,19 @@ class TrackVisualTab(_Tab):
         if p:
             self._assign("@clip:" + p)
             self._line_up([self._clip_of(self.idx())], quiet=True)
+
+    def _find_on_youtube(self):
+        t = self.state.selected_track()
+        if t is None:
+            return
+        from .. import project
+        from .youtube_dialog import YouTubeDialog
+        an = self.state.lib[t.song_id]
+        dlg = YouTubeDialog(an.title, an.artist, an.duration, project.clips_dir, self.window())
+        if not dlg.exec() or dlg.file is None or self.state.selected_track() is not t:
+            return
+        self._assign("@clip:" + str(dlg.file))
+        self._line_up([self._clip_of(self.idx())])
 
     # ------------------------------------------------------------------ a clip's timing
     def _clip_of(self, i):

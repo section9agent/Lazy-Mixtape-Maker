@@ -1,8 +1,11 @@
 import sys
 
 
+OWN = (".lmm", ".lmv", ".lmmash", ".lmmshaders", ".lmmanalysis")          # (filetypes.EXTS)
+
+
 def main():
-    """No arguments, a .lmm or .lmv file, or --gui opens the app; anything else is the command line."""
+    """No arguments, one of the app's own files (.lmm, .lmv, ...), or --gui opens the app; anything else is the command line."""
     argv = sys.argv
     if len(argv) > 1 and argv[1] == "--stems-worker":       # the packaged app splitting stems for itself
         from . import stems_worker
@@ -12,7 +15,7 @@ def main():
     if len(argv) == 4 and argv[1] == "--finish-update":      # a new version putting itself in place of the old one
         from . import finish_update
         sys.exit(finish_update.main(argv[2:]))
-    if len(argv) == 1 or argv[1].lower().endswith((".lmm", ".lmv")) or argv[1] == "--gui":
+    if len(argv) == 1 or argv[1].lower().endswith(OWN) or argv[1] == "--gui":
         from .gui import main as gui_main
 
         sys.exit(gui_main([argv[0]] + argv[2:] if len(argv) > 1 and argv[1] == "--gui" else argv))

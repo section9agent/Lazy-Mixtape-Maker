@@ -2,7 +2,7 @@
 
 Lazy Mixtape Maker turns a folder of your own songs into one seamless DJ-style mixtape. It works out each song's tempo, key and parts, puts the songs in a good order, matches their beats and keys, and blends them together. You can then fix anything you don't like, save your work, export the audio, and make a video with animated visuals, or a DVD or Blu-ray with a menu.
 
-Everything happens on your computer. Nothing is uploaded, and no internet connection is needed. (A few optional features go online, only when you use them: downloading a visual from a Shadertoy link, and **Find info online** for a song's artist, title and cover. The app also checks for updates, which you can turn off.)
+Everything happens on your computer. Nothing is uploaded, and no internet connection is needed. (A few optional features go online, only when you use them: downloading a visual from a Shadertoy link, **Find info online** for a song's artist, title and cover, and **Find a video on YouTube**. The app also checks for updates, which you can turn off.)
 
 Works with **mp3, wav, flac and m4a** audio files, and with **video files** (mp4, mkv, mov, webm, avi, m4v), which are used for their sound and, in video exports, their picture.
 
@@ -212,6 +212,8 @@ Pick the visual for the selected song (used in video export). See [Making a vide
 
 - A song that is a **video file** shows **▶ This song's own video** unless you pick something else. Pick **✦ Let the app choose a visual** to give it a visual instead.
 - The list starts with **✦ Let the app choose** (showing what it picked). Anything else in the list is your choice for this song: **New mix** and **Generate mix** keep it on the song (as they do its video clip, **Video offset** and **Video shape**), and only the songs left to the app get new visuals. Pick **✦ Let the app choose** to hand a song back to the app.
+- **Use a video clip…** shows a video file of yours while this song plays.
+- **Find a video on YouTube…** searches for the song's music video and downloads the one you pick. See [Finding a music video on YouTube](#finding-a-music-video-on-youtube).
 - The picture shows the visual, or a frame a second into a video clip (or into the song's own video).
 - **▶ Live preview** plays it: the visual moving on its own (no transitions, at a small size), or the clip running. **❚❚ Stop preview** stops it; it also stops when you leave the tab.
 
@@ -258,13 +260,15 @@ The AI picks effects too (you can turn that off in Generate mix). Its choices ar
 | `Sunday.lmm` | The session: the mix, every edit, the video settings and the visuals you added |
 | `songs/` | Copies of the mix's songs, with their saved analysis (so nothing is analysed again) |
 | `stems/` | The stems split for its songs, and their deep analysis |
+| `clips/` | Music videos you downloaded with **Find a video on YouTube…** |
 | `exports/` | Where **Export audio**, **Export video** (disc images too), the cue sheet and **Export audio + video** save by default |
 | `mashups/` | Where the Mashup Studio saves and exports by default while this project is open |
 
   If you pick a spot inside the mix's own folder, it's saved there. **Open session** (Ctrl+O) brings it back with every edit, and it finds its songs and stems inside the folder. **Back up or move the whole folder** (another drive, another computer, a friend) and it opens complete, even if the original songs have since moved or been deleted.
 - **Songs** are copied in when you save, with a progress bar (**Cancel** stops the save and changes nothing). Songs you add later are copied in at the next save. If two different songs share a file name, the second one gets " (2)" added. The original files are left alone. To keep the project small instead, switch off **Settings → Copy songs into the project folder**. The session then refers to the songs where they are, as before.
 - **Before a mix is saved**, its stems go into a working folder inside the app's data folder. Saving moves them into the project folder and deletes the working folder. If you close an unsaved mix that has stems, the app asks whether to save it first, because choosing **Discard** deletes those stems. Working folders left behind by a crash are cleaned up after two weeks.
-- **Save session as…** from a saved project copies its stems into the new project folder, so the original project keeps its own.
+- **Save session as…** from a saved project copies its stems, and the downloaded videos it uses, into the new project folder, so the original project keeps its own.
+- **Icons.** Project folders get a folder icon of their own the first time you save or open them, and the app's files have theirs. See [File icons](#file-icons-and-double-clicking).
 - A session saved by an earlier version opens as before. The next time you save it, it becomes a project folder (the old `.lmm` file is left where it was). Stems that earlier versions kept in one shared folder are still used, and they're copied into the project when you save.
 - **To share a mix with a friend:** give them the whole project folder. It has the songs and the stems, so they can open it and play it straight away. (The `.lmm` file on its own works too, with a folder of the same songs: they open it, point the app at their folder if it asks, and get exactly your mix. Songs are found by their content, so renamed or moved files are fine.)
 - **Settings → Clear the old stem cache…** deletes the stems that earlier versions kept in one shared folder, and shows how much space that frees. Saved projects keep their own copies. An older session that hasn't been saved since will split its songs again if it needs stems.
@@ -369,6 +373,21 @@ Making a disc needs free space for the image and, while it's being made, for the
 ### Video files in a mix
 
 Add video files (mp4, mkv, mov, webm, avi, m4v) like any song. Their sound is mixed and beat-matched as usual (and split into stems: the app takes the sound out for the stem engine), and **in the exported video the file's own picture is shown instead of a visual**, following the same tempo changes as the sound. Songs that are plain audio keep getting visuals, so you can mix both kinds. This is the default for every video file, whichever way the visuals of the other songs are chosen. In the **Visuals** tab, **Video songs show their own video** turns it off for the whole mix, and **Own video for every video song** (there when some of them show something else) switches them all back. In the **Visual** tab, the list of a video song starts with **▶ This song's own video**: pick any visual, or **✦ Let the app choose a visual**, to show that instead of the video, and pick **▶ This song's own video** to switch back (this also works for one song when it's off for the mix). A clip you chose with **Use a video clip…** is remembered the same way (**▶ Video clip: …**), so you can try a visual and go back. In the **Visual** tab, **Use a video clip…** shows any video file (looped) while a song plays. The clip plays at the song's speed in the mix and from the song's own place in time (a clip at 1:00 when the song is at 1:00), the way a video song's own picture does, so a music video of the song stays in sync with it even when the mix speeds it up or slows it down.
+
+#### Finding a music video on YouTube
+
+Select a song and press **Find a video on YouTube…** on its **Visual** tab.
+
+1. The app searches for the song's **artist**, **title** and "music video". Change the words and press **Search** to look for something else, or paste the link of a video.
+2. Each result shows its picture, title, channel, length and views. It also says when a video is as long as the song, which usually means that it has no extra intro. **Watch on YouTube** opens it in your web browser.
+3. Press **Use this video** (or double-click it). It's downloaded in up to 1080p into the `clips` folder of the project, set as the song's visual, and lined up with the song by its sound.
+
+**The first time**, press **Get the tools**. Searching needs two free programs, **yt-dlp** and **Deno** (about 65 MB). They come from their own GitHub pages, are checked against the checksums published there, and are kept in the app's data folder. When YouTube changes and a search or download stops working, the app looks for a newer yt-dlp by itself and tries again.
+
+- A mix that hasn't been saved keeps its videos in its working folder. Saving moves them into the project.
+- Some videos can't be downloaded: age-restricted, private or members-only ones, and ones that aren't available in your country.
+- Now and then YouTube asks for proof that you're not a robot. The app can't answer that. It usually passes after a while.
+- Music videos belong to their makers. Posting a mix that uses them online can get it blocked.
 
 **Video offset: getting a clip in time.** Many music videos have an intro that the song file doesn't, so the picture runs late. When a song shows a clip, its **Visual** tab has:
 
@@ -575,6 +594,27 @@ Files of any length work: the sound is read from the disk as the video needs it,
 **Settings → Play the mouse and keys for visuals that need them**: on by default. See [Visuals that follow the song](#visuals-that-follow-the-song).
 
 **Settings → Split into 6 stems (guitar and piano apart)**: songs are split into six stems instead of four. See [Stems and stem transitions](#stems-and-stem-transitions).
+
+**Settings → App icons on its files and project folders**: on by default. See below.
+
+#### File icons and double-clicking
+
+The app's own files have their own icons, and double-clicking one opens it in the app:
+
+| File | What it is | Double-clicking it |
+|---|---|---|
+| `.lmm` | A mix | Opens the mix |
+| `.lmv` | A Visualization Studio project | Opens it in the studio |
+| `.lmmash` | A mashup | Opens it in the Mashup Studio |
+| `.lmmshaders` | A backup of your visuals | Adds the visuals in it to your library |
+| `.lmmanalysis` | What the app worked out about a song | Adds the song beside it to the mix |
+
+- If the app is open already, the file opens in that window (you're asked to save first if you have unsaved changes). If that window is busy rendering, a second one opens.
+- There's no installer, so the app tells Windows or Linux about its files when it starts. If you move the app to another folder, start it once from there. It's only done for your user account, and music, video and playlist files are left alone.
+- On Linux this also puts the app in your applications menu.
+- The folder icon is a small hidden file inside the project folder, so it stays when you move the project. A folder that you gave an icon yourself keeps it.
+- Switching the setting off takes the file icons back. Folders that have an icon keep it.
+- If Windows still opens one of these files with another program, right-click it and choose **Open with → Choose another app → Lazy Mixtape Maker → Always**.
 
 **Settings → Show cover art, artist and title on videos** is the master switch for the lower-left card.
 

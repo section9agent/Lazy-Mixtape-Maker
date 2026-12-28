@@ -14,6 +14,15 @@ for pkg in ("librosa", "imageio_ffmpeg", "soundfile", "miniaudio", "moderngl", "
     except Exception:
         pass
 datas += [(str(ROOT / "lazy_mixtape_maker" / "assets"), "assets")]
+sys.path.insert(0, str(ROOT))
+from lazy_mixtape_maker.filetypes import KINDS  # noqa: E402
+if sys.platform == "darwin":            # the Finder looks for file icons in the bundle's Resources folder itself
+    import shutil
+    _icons = ROOT / "build" / "filetype-icons"
+    _icons.mkdir(parents=True, exist_ok=True)
+    for _k in KINDS:
+        shutil.copy(ROOT / "lazy_mixtape_maker" / "assets" / "filetypes" / f"{_k.name}.icns", _icons / f"filetype-{_k.name}.icns")
+        datas += [(str(_icons / f"filetype-{_k.name}.icns"), ".")]
 # A separate Python with the stem engine (normal download) runs this file, so it must exist as a real file.
 datas += [(str(ROOT / "lazy_mixtape_maker" / "stems_worker.py"), "lazy_mixtape_maker")]
 
@@ -65,7 +74,8 @@ excludes = ([] if STEMS else ["torch", "audio_separator", "onnxruntime", "onnx",
 
 a = Analysis([str(ROOT / "packaging" / "entry.py")], pathex=[str(ROOT)], binaries=binaries, datas=datas,
              hiddenimports=hidden + ["scipy.special._cdflib", "lazy_mixtape_maker.gui.studio_window", "lazy_mixtape_maker.studio",
-                                     "lazy_mixtape_maker.stems_worker", "lazy_mixtape_maker.finish_update", "lazy_mixtape_maker.gui.mashup_studio",
+                                     "lazy_mixtape_maker.stems_worker", "lazy_mixtape_maker.finish_update", "lazy_mixtape_maker.filetypes", "lazy_mixtape_maker.youtube",
+                                     "lazy_mixtape_maker.gui.open_files", "lazy_mixtape_maker.gui.youtube_dialog", "lazy_mixtape_maker.gui.mashup_studio",
                                      "lazy_mixtape_maker.gui.disc_window", "lazy_mixtape_maker.disc.author",
                                      "lazy_mixtape_maker.mashup"],
              excludes=excludes)
@@ -82,8 +92,14 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="LazyMixtapeMaker", co
           icon=icon if sys.platform in ("win32", "darwin") else None)
 coll = COLLECT(exe, a.binaries, a.datas, name="LazyMixtapeMaker")
 if sys.platform == "darwin":
+    # (the other systems are told when the app first starts: lazy_mixtape_maker/filetypes.py)
     app = BUNDLE(coll, name="Lazy Mixtape Maker.app", icon=icon, bundle_identifier="app.lazymixtapemaker", version=VERSION,
                  info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": VERSION, "CFBundleVersion": VERSION,
                              "CFBundleDocumentTypes": [
-                     {"CFBundleTypeName": "Lazy Mixtape session", "CFBundleTypeExtensions": ["lmm"], "CFBundleTypeRole": "Editor"},
-                     {"CFBundleTypeName": "Lazy Mixtape visualization", "CFBundleTypeExtensions": ["lmv"], "CFBundleTypeRole": "Editor"}]})
+                                 {"CFBundleTypeName": k.about, "CFBundleTypeExtensions": [k.ext[1:]], "CFBundleTypeRole": "Editor",
+                                  "CFBundleTypeIconFile": f"filetype-{k.name}.icns", "LSItemContentTypes": [k.uti], "LSHandlerRank": "Owner"}
+                                 for k in KINDS],
+                             "UTExportedTypeDeclarations": [
+                                 {"UTTypeIdentifier": k.uti, "UTTypeDescription": k.about, "UTTypeConformsTo": ["public.data"],
+                                  "UTTypeIconFile": f"filetype-{k.name}.icns", "UTTypeTagSpecification": {"public.filename-extension": [k.ext[1:]]}}
+                                 for k in KINDS]})

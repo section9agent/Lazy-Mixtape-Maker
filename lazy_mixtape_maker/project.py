@@ -5,6 +5,7 @@ Every mix lives in a project folder that holds the files made for it (its song s
     My Mix/
         My Mix.lmm        the session
         stems/<song>/     each song's stems
+        clips/            music videos downloaded from YouTube for its songs
 
 A new mix that hasn't been saved yet gets a *working* folder in the app's data folder (projects/). When it's
 saved, a project folder named after the mix is made where the user chose, the stems move into it, and the
@@ -24,6 +25,7 @@ from pathlib import Path
 from .visuals import data_dir
 
 STEMS = "stems"
+CLIPS = "clips"
 LOCK = threading.RLock()            # held while stems are moved, so a finishing split never lands mid-move
 _current: Path | None = None
 
@@ -113,11 +115,68 @@ def _merge_copy(src: Path, dst: Path) -> None:
             shutil.copy2(item, target)
 
 
-def move_to(new_folder, song_ids=None) -> Path:
+def clips_dir() -> Path:
+    """The current project's folder for downloaded music videos (an unsaved mix's are in its working folder)."""
+    d = (_current or new_working()) / CLIPS
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _take_clips(old: Path, new: Path, used) -> None:
+    """Bring the downloaded videos along to `new`: all of an unsaved mix's, otherwise a copy of the ones in use."""
+    src, moving = old / CLIPS, is_working(old)
+    if not src.is_dir():
+        return
+    for f in src.iterdir():
+        if not f.is_file() or f.name.startswith(".") or not (moving or f.name in used):
+            continue
+        target = new / CLIPS / f.name
+        if target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if moving:
+            try:
+                f.replace(target)
+                continue
+            except OSError:                    # another drive, or a preview is playing it (Windows): copied instead
+                pass
+        part = target.with_name(target.name + ".part")
+        shutil.copy2(f, part)
+        part.replace(target)
+
+
+def find_clip(path: str, was=None, folder=None) -> str:
+    """Where a video clip is now. One that isn't there any more (the project was moved, renamed or first saved since) is
+    looked for by name in the current project's clips folder. was: the project that this one was just saved from; its
+    clips are taken from here too."""
+    folder = folder or _current
+    try:
+        if path and folder is not None and (not Path(path).is_file() or was and Path(path).parent == Path(was) / CLIPS):
+            here = Path(folder) / CLIPS / re.split(r"[\\/]", path)[-1]
+            if here.is_file():
+                return str(here)
+    except OSError:
+        pass
+    return path
+
+
+def relink_clips(video, was=None, folder=None) -> None:
+    """Point the songs' clips (VideoSettings) at where their files are now. folder: the project (the current one)."""
+    find = lambda p: find_clip(p, was, folder)  # noqa: E731
+    for uid, p in list(video.clips.items()):
+        video.clips[uid] = find(p)
+    for d in (video.assignments, video.auto_picks):
+        for uid, s in list(d.items()):
+            if str(s).startswith("@clip:"):
+                d[uid] = "@clip:" + find(s[6:])
+
+
+def move_to(new_folder, song_ids=None, clips=()) -> Path:
     """Make `new_folder` the current project, taking the stems along.
 
     From a working folder they're moved and the working folder is deleted; from a saved project they're copied
-    (that project keeps its own). Stems in the old shared folder for `song_ids` are copied in too."""
+    (that project keeps its own). Stems in the old shared folder for `song_ids` are copied in too.
+    clips: the video clips in use (their paths); downloaded ones come along the same way."""
     new_folder = Path(new_folder)
     with LOCK:
         old = _current
@@ -127,6 +186,8 @@ def move_to(new_folder, song_ids=None) -> Path:
                 _merge_move(old / STEMS, new_folder / STEMS)
             else:
                 _merge_copy(old / STEMS, new_folder / STEMS)
+        if old is not None and old.resolve() != new_folder.resolve():
+            _take_clips(old, new_folder, {Path(c).name for c in clips if Path(c).parent.resolve() == (old / CLIPS).resolve()})
         if song_ids:
             adopt_legacy(song_ids, new_folder)
         if old is not None and old.resolve() != new_folder.resolve() and is_working(old):

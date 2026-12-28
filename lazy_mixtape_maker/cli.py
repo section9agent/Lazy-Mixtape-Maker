@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, audio_io, cue as cuemod, effects as fxmod, plan as planmod
+from . import __version__, audio_io, cue as cuemod, effects as fxmod, plan as planmod, project
 from .engine import export_session, new_session
 from .plan import MixSettings, recompute
 from .session import Session, load_session, relink, save_session
@@ -132,6 +132,7 @@ def cmd_video(args):
     _missing(s)
     shaders = ShaderLibrary()
     vs = restore_from_session(s, shaders)
+    project.relink_clips(vs, folder=Path(args.session).resolve().parent)
     for path in args.add_shader or []:
         sh = shaders.add_from_file(path)
         print(f"Added visual: {sh.name}")
@@ -175,6 +176,7 @@ def cmd_disc(args):
     _missing(s)
     shaders = ShaderLibrary()
     vs = restore_from_session(s, shaders)
+    project.relink_clips(vs, folder=Path(args.session).resolve().parent)
     out = Path(args.output)
     out = out if out.suffix.lower() == ".iso" else out.with_name(out.name + ".iso")
     rows = cuemod.tracklist(s.plan, s.library)

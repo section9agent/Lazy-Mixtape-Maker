@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout
                                QMainWindow, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSplitter,
                                QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from .. import __version__, audio_io, cue as cuemod, dsp, plan as planmod, prefs, updater
+from .. import __version__, audio_io, cue as cuemod, dsp, filetypes, plan as planmod, prefs, updater
 from ..audio_io import SR
 from .. import songinfo
 from ..playlist import expand_inputs
@@ -297,6 +297,11 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.a_auto_update = act("Check for updates automatically", lambda on: updater.set_enabled(bool(on)))
         self.a_auto_update.setCheckable(True)
         self.a_auto_update.setChecked(updater.enabled())
+        self.a_file_icons = act("App icons on its files and project folders", self._set_file_icons)
+        self.a_file_icons.setCheckable(True)
+        self.a_file_icons.setChecked(filetypes.enabled())
+        self.a_file_icons.setToolTip("Mixes, mashups and the app's other files show its icons and open with it, and project folders get a "
+                                     "folder icon. (Folders that have it already keep it.)")
         m = self.menuBar()
         f = m.addMenu("&File")
         for a in (self.a_new, self.a_open, self.a_save, self.a_save_as, None, self.a_add, self.a_add_folder, self.a_add_playlist, self.a_locate,
@@ -319,6 +324,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         sm.addAction(self.a_copy_songs)
         sm.addAction(self.a_six)
         sm.addAction(self.a_auto_input)
+        sm.addAction(self.a_file_icons)
         sm.addSeparator()
         sm.addAction(self.a_clear_old)
         hm = m.addMenu("&Help")
@@ -1039,6 +1045,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         from .. import project
         here = Path(path).parent
         self.settings.setValue("last_session_dir", str(here.parent if project.current() == here else here))
+        self._dress_project()
         if self.state.session.missing():
             QMessageBox.information(self, APP, "Some of this session's songs weren't found next to the file. "
                                                "Choose the folder that has your copy of them.")
@@ -1074,6 +1081,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
             self.unsetCursor()
         self.settings.setValue("last_session_dir", str(path.parent.parent))
         self.statusBar().showMessage(f"Saved in the project folder {path.parent}", 6000)
+        self._dress_project()
         return True
 
     def _copy_songs(self, folder) -> dict | None:
@@ -1215,7 +1223,6 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         dlg = AboutDialog(self, icon, lambda: self.check_updates(True))
         dlg.exec()
         self.a_auto_update.setChecked(updater.enabled())
-
     # ------------------------------------------------------------------ events
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
@@ -1223,15 +1230,55 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
 
     def dropEvent(self, e):
         paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
-        sess = [p for p in paths if p.lower().endswith(".lmm")]
-        vis = [p for p in paths if p.lower().endswith(".lmv")]
-        if vis:
+        self.open_files(paths)
+
+    def open_files(self, paths):
+        """Open files in the way that fits them: the app's own kinds each in their place, anything else as songs."""
+        own = {e: [p for p in paths if str(p).lower().endswith(e)] for e in filetypes.EXTS}
+        if own[".lmv"]:
             self.open_studio()
-            self._studio.open_project(vis[0])
-        elif sess and self._maybe_save():
-            self.load_session(sess[0])
-        elif paths:
-            self.add_files(paths, ask_options=any(Path(p).is_dir() for p in paths))
+            if self._studio._maybe_save():
+                self._studio.open_project(own[".lmv"][0])
+        elif own[".lmm"]:
+            p = Path(own[".lmm"][0])
+            here = self.state.file
+            if here is not None and here.exists() and p.exists() and here.samefile(p):
+                self.statusBar().showMessage("That mix is open already.", 5000)
+            elif self._maybe_save():
+                self.load_session(str(p))
+        elif own[".lmmash"]:
+            self.open_mashup_studio()
+            self._mashup.open_mashup(own[".lmmash"][0])
+        elif own[".lmmshaders"]:
+            self.bottom.setCurrentWidget(self.library)
+            self.library.restore(own[".lmmshaders"][0])
+        else:
+            songs = [str(p)[:-len(".lmmanalysis")] if str(p).lower().endswith(".lmmanalysis") else str(p) for p in paths]
+            gone = [s for s, p in zip(songs, paths) if s != str(p) and not Path(s).is_file()]
+            if gone:
+                QMessageBox.information(self, APP, "This file holds what the app worked out about a song (its tempo, beats and key), so "
+                                                   f"that it doesn't have to do it again. The song isn't beside it any more:\n\n{Path(gone[0]).name}")
+            songs = list(dict.fromkeys(s for s in songs if s not in gone))
+            if songs:
+                self.add_files(songs, ask_options=any(Path(p).is_dir() for p in songs))
+
+    def open_from_outside(self, paths):
+        """Files that were double-clicked while the app is open."""
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show(); self.raise_(); self.activateWindow()
+        self.open_files([p for p in paths if Path(p).exists()])
+
+    def _set_file_icons(self, on: bool):
+        filetypes.set_enabled(bool(on))
+        if on:
+            self._dress_project()
+
+    def _dress_project(self):
+        """The project folder gets its icon (once; not while the window waits)."""
+        from .. import project
+        f = project.saved_folder()
+        if f is not None:
+            threading.Thread(target=filetypes.dress_folder, args=(f,), name="folder icon", daemon=True).start()
 
     # Some Linux desktops (SteamOS / KDE) leave widgets half-drawn or piled up after a maximize or full-screen
     # change. Laying everything out again once the window has settled puts them back where they belong.
@@ -1301,17 +1348,17 @@ def run(argv):
         icon = Path(sys._MEIPASS) / "assets" / "icon.png"
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
+    files = [a for a in argv[1:] if Path(a).exists()]
+    from .open_files import FileInbox, hand_over
+    if files and hand_over(files):                 # the app is open already, and took them
+        return 0
     w = MainWindow()
     w.show()
+    w.inbox = FileInbox(w)
+    QTimer.singleShot(3000, lambda: threading.Thread(target=filetypes.register, name="file types", daemon=True).start())
     QTimer.singleShot(600, lambda: threading.Thread(target=dsp.warm, name="LoadFilters", daemon=True).start())
     if os.environ.get("LMM_SAY_STARTED"):          # (packaging/smoke_app.py waits for this)
         QTimer.singleShot(4000, lambda: Path(os.environ["LMM_SAY_STARTED"]).write_text(w.windowTitle(), encoding="utf-8"))
-    for a in argv[1:]:
-        if a.lower().endswith(".lmm") and Path(a).exists():
-            w.load_session(a)
-        elif a.lower().endswith(".lmv") and Path(a).exists():
-            w.open_studio()
-            w._studio.open_project(a)
-        elif Path(a).exists():
-            w.add_files([a])
+    if files:
+        w.open_files(files)
     return app.exec()

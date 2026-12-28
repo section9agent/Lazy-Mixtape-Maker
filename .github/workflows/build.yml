@@ -197,6 +197,14 @@ jobs:
           pip install psutil
           set -o pipefail
           python -u packaging/smoke_update.py "$APP" 2>&1 | tee log.txt || { echo "::error title=smoke test (update)::$(tail -c 3500 log.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')"; exit 1; }
+      - name: Smoke test - file types, their icons, and opening a mix by double-clicking it
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then APP="dist/Lazy Mixtape Maker.app/Contents/MacOS/LazyMixtapeMaker";
+          elif [ "$RUNNER_OS" = "Windows" ]; then APP="dist/LazyMixtapeMaker/LazyMixtapeMaker.exe";
+          else APP="dist/LazyMixtapeMaker/LazyMixtapeMaker"; sudo apt-get install -y xdg-utils shared-mime-info desktop-file-utils > /dev/null; fi
+          set -o pipefail
+          python -u packaging/smoke_files.py "$APP" 2>&1 | tee log.txt || { echo "::error title=smoke test (file types)::$(tail -c 3500 log.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')"; exit 1; }
       - name: Smoke test - split a song with the packaged engine
         if: matrix.variant == 'stems'
         shell: bash

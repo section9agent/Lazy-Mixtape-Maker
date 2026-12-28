@@ -159,6 +159,8 @@ class AppState(QObject):
         d = json.loads(zlib.decompress(snap))
         self.session.plan = MixPlan.from_dict(d["plan"])
         self.video = VideoSettings.from_dict(d["video"])
+        from .. import project
+        project.relink_clips(self.video)               # (it may have been saved since: its clips moved along)
         info = d.get("info")
         if info:
             for i, (artist, title) in info["songs"].items():
@@ -379,6 +381,7 @@ class AppState(QObject):
             project.new_working(s.name)     # a session saved by an older version: it becomes a project folder
         self.session = s
         self.video = restore_from_session(s, self.shaders)
+        project.relink_clips(self.video)
         self.file, self.dirty, self.sel, self.sel_fx = Path(path), False, -1, None
         self._undo.clear(); self._redo.clear()
         self.preview_path = None
@@ -400,10 +403,12 @@ class AppState(QObject):
                 if sid in self.session.library:
                     self.session.library[sid].path = p
             self.preview_path = None
-        attach_to_session(self.session, self.video, self.shaders, self.plan)
         songinfo.prune(self.session.extra)
         self.session.name = path.stem
-        project.move_to(folder, song_ids=list(self.session.library))   # its stems come along
+        was = project.current()
+        project.move_to(folder, song_ids=list(self.session.library), clips=list(self.video.clips.values()))   # its stems come along
+        project.relink_clips(self.video, was)
+        attach_to_session(self.session, self.video, self.shaders, self.plan)
         save_session(self.session, path)                                 # (written last: a whole project or none)
         self.file, self.dirty = path, False
         self.title_changed.emit()

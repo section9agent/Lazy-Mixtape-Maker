@@ -33,6 +33,9 @@ CREDITS = [
     ("audio-separator", "the stem splitter (in the download with stems)", "MIT", "https://github.com/nomadkaraoke/python-audio-separator"),
     ("Demucs (Meta)", "the model that splits songs into drums, bass, vocals and other", "MIT (code)",
      "https://github.com/facebookresearch/demucs"),
+    ("yt-dlp", "finds and downloads music videos on YouTube (fetched when you first use that)", "Unlicense",
+     "https://github.com/yt-dlp/yt-dlp"),
+    ("Deno", "the JavaScript engine yt-dlp needs (fetched with it)", "MIT", "https://github.com/denoland/deno"),
     ("projectM (libprojectM)", "draws the MilkDrop visuals", "LGPL-2.1", "https://github.com/projectM-visualizer/projectm"),
     ("Cream of the Crop presets", "the MilkDrop preset pack (9,795 presets), compiled and sorted by Jason Fletcher "
                                   "(ISOSCELES); each preset belongs to its author, named in its file name",

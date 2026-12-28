@@ -9,6 +9,7 @@ from .visuals import data_dir
 
 _DEFAULTS = {"show_overlay": True, "auto_update": True,
              "copy_songs": True,
+             "file_icons": True,          # the app's own files and project folders have its icons, and open with it
              "auto_input": True}      # visuals that want a mouse or keyboard get them played in time with the music     # saving a mix copies its songs into the project folder (songs/)     # cover art + artist + title on every video, until switched off
 
 
