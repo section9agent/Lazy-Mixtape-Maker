@@ -98,7 +98,11 @@ if sys.platform == "darwin":
                              "CFBundleDocumentTypes": [
                                  {"CFBundleTypeName": k.about, "CFBundleTypeExtensions": [k.ext[1:]], "CFBundleTypeRole": "Editor",
                                   "CFBundleTypeIconFile": f"filetype-{k.name}.icns", "LSItemContentTypes": [k.uti], "LSHandlerRank": "Owner"}
-                                 for k in KINDS],
+                                 for k in KINDS] + [
+                                 # macOS says that .lmm is Lex source code (public.lex-source) and opens it as text. Claiming the
+                                 # ending itself gets the mixes, and leaves real Lex files (.l, .lm) to whatever opens them.
+                                 {"CFBundleTypeName": KINDS[0].about, "CFBundleTypeExtensions": ["lmm"], "CFBundleTypeRole": "Editor",
+                                  "CFBundleTypeIconFile": "filetype-mix.icns", "LSHandlerRank": "Owner"}],
                              "UTExportedTypeDeclarations": [
                                  {"UTTypeIdentifier": k.uti, "UTTypeDescription": k.about, "UTTypeConformsTo": ["public.data"],
                                   "UTTypeIconFile": f"filetype-{k.name}.icns", "UTTypeTagSpecification": {"public.filename-extension": [k.ext[1:]]}}

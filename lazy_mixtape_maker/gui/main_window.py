@@ -1276,9 +1276,14 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
     def _dress_project(self):
         """The project folder gets its icon (once; not while the window waits)."""
         from .. import project
-        f = project.saved_folder()
-        if f is not None:
-            threading.Thread(target=filetypes.dress_folder, args=(f,), name="folder icon", daemon=True).start()
+        f, mix = project.saved_folder(), self.state.file
+
+        def run():
+            if f is not None:
+                filetypes.dress_folder(f)
+            if mix is not None:
+                filetypes.dress_mix(mix)
+        threading.Thread(target=run, name="folder icon", daemon=True).start()
 
     # Some Linux desktops (SteamOS / KDE) leave widgets half-drawn or piled up after a maximize or full-screen
     # change. Laying everything out again once the window has settled puts them back where they belong.

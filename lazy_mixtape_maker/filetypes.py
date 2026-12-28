@@ -304,12 +304,20 @@ def _dress_windows(folder: Path) -> bool:
     return True
 
 
+def dress_mix(file) -> bool:
+    """macOS takes .lmm for the source code of a programming tool (Lex) and shows it so, whatever the app says about it: there
+    each mix is given its icon itself (kept beside the file's contents, which stay the same)."""
+    return sys.platform == "darwin" and enabled() and Path(file).is_file() and _mac_icon(icons() / "mix.icns", Path(file))
+
+
 def _dress_mac(folder: Path) -> bool:
-    if (folder / "Icon\r").exists():
-        return False
+    return not (folder / "Icon\r").exists() and _mac_icon(icons() / "folder.icns", folder)
+
+
+def _mac_icon(icon: Path, on: Path) -> bool:
     script = ("ObjC.import('AppKit'); function run(a) { const i = $.NSImage.alloc.initWithContentsOfFile(a[0]); "
               "return $.NSWorkspace.sharedWorkspace.setIconForFileOptions(i, a[1], 0); }")
-    return _quiet(["osascript", "-l", "JavaScript", "-e", script, icons() / "folder.icns", folder])
+    return _quiet(["osascript", "-l", "JavaScript", "-e", script, icon, on])
 
 
 def _dress_linux(folder: Path) -> bool:

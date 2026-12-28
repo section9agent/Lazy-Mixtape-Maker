@@ -27,17 +27,35 @@ def wait(what, seconds=90) -> bool:
     return False
 
 
-def icon_of(path: Path) -> str:
-    """Where Windows takes a file's (or folder's) icon from."""
+def folder_icon(path: Path) -> str:
+    """Where Windows takes a folder's icon from."""
     import ctypes
     import ctypes.wintypes as w
 
     class Info(ctypes.Structure):
         _fields_ = [("hIcon", w.HICON), ("iIcon", ctypes.c_int), ("attr", w.DWORD), ("name", w.WCHAR * 260), ("type", w.WCHAR * 80)]
     i = Info()
-    f = ctypes.windll.shell32.SHGetFileInfoW
-    f(ctypes.c_wchar_p(str(path)), 0, ctypes.byref(i), ctypes.sizeof(i), 0x1000 | 0x400)            # ICONLOCATION | TYPENAME
-    return f"{i.name} ({i.type})"
+    ctypes.windll.shell32.SHGetFileInfoW(ctypes.c_wchar_p(str(path)), 0, ctypes.byref(i), ctypes.sizeof(i), 0x1000)     # SHGFI_ICONLOCATION
+    return i.name
+
+
+def shown_as(path: Path) -> dict:
+    """How far the icon that Windows shows for a file is from each of the app's icons (0: the same picture)."""
+    import numpy as np
+    from PIL import Image
+    from PySide6.QtCore import QFileInfo
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QFileIconProvider
+    shown_as.app = QApplication.instance() or QApplication([])
+    q = QFileIconProvider().icon(QFileInfo(str(path))).pixmap(32, 32).toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+    got = np.frombuffer(q.constBits(), np.uint8).reshape(q.height(), q.bytesPerLine())[:, :q.width() * 4].reshape(q.height(), q.width(), 4)
+    out = {}
+    for k in ft.KINDS:
+        im = Image.open(ft.icons() / f"{k.name}.ico")
+        im.size = (q.width(), q.width()) if (q.width(), q.width()) in im.info["sizes"] else (32, 32)
+        want = np.asarray(im.convert("RGBA").resize((q.width(), q.height())), float)
+        out[k.name] = round(float(np.abs(want * (want[..., 3:] / 255) - got * (got[..., 3:] / 255.)).mean()), 1)
+    return out
 
 
 def main(app: str) -> int:
@@ -67,8 +85,8 @@ def main(app: str) -> int:
         subprocess.run(["open", *[x for k, v in env.items() for x in ("--env", f"{k}={v}")], str(mix)], check=True)
         check("a double-clicked mix opens", opened("Night drive"))
         check("the project folder has its icon", wait(lambda: (folder / "Icon\r").exists(), 20))
-        kind = subprocess.run(["mdls", "-name", "kMDItemContentType", str(mix)], capture_output=True, text=True).stdout.strip()
-        print("type:", kind)
+        check("the mix has its icon", wait(lambda: "ResourceFork" in subprocess.run(["xattr", str(mix)], capture_output=True, text=True).stdout, 20))
+        check("and is unharmed", json.loads(mix.read_text(encoding="utf-8"))["name"] == "Night drive")
         for k in ft.KINDS:
             check(f"icon of {k.ext}", (bundle / "Contents" / "Resources" / f"filetype-{k.name}.icns").is_file())
         subprocess.run(["pkill", "-9", "-f", str(app)])
@@ -84,17 +102,18 @@ def main(app: str) -> int:
             for k in ft.KINDS:
                 f = work / ("x" + k.ext)
                 f.write_text("x", encoding="utf-8")
-                got = icon_of(f)
-                check(f"icon of {k.ext}", f"{k.name}.ico" in got and k.about in got, got)
+                got = shown_as(f)
+                check(f"icon of {k.ext}", min(got, key=got.get) == k.name and got[k.name] < 6, got)
         else:
             check("registered", wait(lambda: (work / "share" / "applications" / ft.DESKTOP).exists(), 30))
             time.sleep(5)
             for k in ft.KINDS:
                 f = work / ("x" + k.ext)
                 f.write_text("x", encoding="utf-8")
-                got = subprocess.run(["xdg-mime", "query", "filetype", str(f)], capture_output=True, text=True).stdout.strip()
+                got = subprocess.run(["gio", "info", "-a", "standard::content-type,standard::icon", str(f)], capture_output=True, text=True).stdout
                 app_for = subprocess.run(["xdg-mime", "query", "default", k.mime], capture_output=True, text=True).stdout.strip()
-                check(f"type of {k.ext}", got == k.mime and app_for == ft.DESKTOP, f"{got} -> {app_for}")
+                check(f"type of {k.ext}", f"content-type: {k.mime}\n" in got and k.mime.replace("/", "-") in got.split("standard::icon:")[-1]
+                      and app_for == ft.DESKTOP, " ".join(got.split()[-6:]) + f" -> {app_for}")
         # a double-click while the app is open: that window takes it, and the project folder gets its icon
         ini = folder / ("desktop.ini" if WIN else ".directory")
         if WIN:
@@ -105,7 +124,7 @@ def main(app: str) -> int:
         check("the open window took the mix", wait(ini.exists, 60))
         if WIN:
             time.sleep(2)
-            check("the project folder has its icon", "project-folder.ico" in icon_of(folder), icon_of(folder))
+            check("the project folder has its icon", "project-folder.ico" in folder_icon(folder), folder_icon(folder))
         p.kill()
         p.wait()
         time.sleep(2)
