@@ -260,6 +260,39 @@ def set_enabled(on: bool) -> None:
         pass
 
 
+def forget() -> None:
+    """The app is being uninstalled (Windows): take back what it told the system, unless another copy of it has since put
+    itself in its place. The setting stays as it is, for when the app is installed again."""
+    if not available() or sys.platform != "win32":
+        return
+    mine = str(Path(sys.executable).resolve()).lower()
+    if mine not in _get(rf"{CLASSES}\{KINDS[0].progid}\shell\open\command").lower():
+        return
+    try:
+        _unregister_windows()
+    except OSError:
+        pass
+    prefs.set("files_registered", "")
+
+
+INSTALLED = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E1B0E57-7C0B-4C55-9C0E-5A9A1D6F2B71}_is1"      # (packaging/installer/setup.iss)
+
+
+def note_version() -> bool:
+    """An installed copy that updated itself: have Windows' list of installed apps show the version it is now."""
+    if sys.platform != "win32" or not available():
+        return False
+    from . import __version__
+    where = _get(INSTALLED, "InstallLocation")
+    try:
+        if not where or not Path(where).samefile(Path(sys.executable).parent) or _get(INSTALLED, "DisplayVersion") == __version__:
+            return False
+        _set(INSTALLED, "DisplayVersion", __version__)
+    except OSError:
+        return False
+    return True
+
+
 # ------------------------------------------------------------------ project folders
 FOLDER_ICO, FOLDER_PNG = ".project-folder.ico", ".project-folder.png"
 

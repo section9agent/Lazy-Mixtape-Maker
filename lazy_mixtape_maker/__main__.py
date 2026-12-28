@@ -15,6 +15,10 @@ def main():
     if len(argv) == 4 and argv[1] == "--finish-update":      # a new version putting itself in place of the old one
         from . import finish_update
         sys.exit(finish_update.main(argv[2:]))
+    if len(argv) == 2 and argv[1] in ("--register-files", "--unregister-files"):       # the Windows installer / uninstaller
+        from . import filetypes
+        filetypes.register(force=True) if argv[1] == "--register-files" else filetypes.forget()
+        sys.exit()
     if len(argv) == 1 or argv[1].lower().endswith(OWN) or argv[1] == "--gui":
         from .gui import main as gui_main
 
