@@ -14,6 +14,17 @@ Runs on **Windows, macOS and Linux**. Reads **mp3, wav, flac and m4a**, plus **v
 
 ## Run it
 
+Get it from the [Releases page](https://github.com/section9agent/Lazy-Mixtape-Maker/releases):
+
+| | Download | |
+|---|---|---|
+| **Windows** | `…-Windows-Setup.exe` | Run it. No administrator needed. |
+| **macOS** | `…-macOS.dmg` | Open it and drag the app into Applications. |
+| **Linux, Steam Deck** | `…-Linux.tar.gz` | Unpack it and start `LazyMixtapeMaker`. |
+
+The ones with **-Stems** in the name have the stem engine built in and are bigger. The Windows and macOS `.zip` files are the same
+apps without an installer (the app's own updater uses them).
+
 From source (Python 3.10+):
 
 ```
@@ -21,7 +32,8 @@ pip install -r requirements.txt
 python -m lazy_mixtape_maker          # opens the app
 ```
 
-Standalone builds (no Python needed) come from `pyinstaller packaging/lmm.spec`; the GitHub workflow in
+Standalone builds (no Python needed) come from `pyinstaller packaging/lmm.spec`, and the Windows installer from
+`packaging/installer/setup.iss` (Inno Setup); the GitHub workflow in
 `.github/workflows/build.yml` builds the Windows, macOS and Linux versions for you (run it from the
 Actions tab, or push a `v*` tag).
 

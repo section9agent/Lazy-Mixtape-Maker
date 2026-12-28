@@ -37,6 +37,19 @@ Works with **mp3, wav, flac and m4a** audio files, and with **video files** (mp4
 
 ## 1. Quick start
 
+### Installing
+
+- **Windows:** run `LazyMixtapeMaker-Windows-Setup.exe` (or the one with `-Stems`, which has the stem engine built in). It installs for your user account, so no administrator is needed, and puts the app in the Start menu. The app isn't signed, so Windows may say "Windows protected your PC": press **More info**, then **Run anyway**.
+- **macOS:** open the `.dmg` and drag the app onto **Applications**. The first time, macOS may refuse to open it, because it isn't signed by Apple: go to **System Settings → Privacy & Security** and press **Open Anyway**.
+- **Linux and Steam Deck:** unpack the `.tar.gz` where you want to keep it and start `LazyMixtapeMaker`. It adds itself to the applications menu.
+- **Without installing:** the `.zip` files are the same apps. Unzip one and start it from there.
+
+**Coming from an older version** (or a copy that you unzipped)? Just install. Your settings, visuals, stem models and projects aren't in the app's folder, so the new version finds them by itself. After that you can delete the old folder. If you had saved any of your own files inside it, move them out first.
+
+**Uninstalling** (Windows: Settings → Apps) takes away the app, its shortcuts and its file icons. It asks whether to delete your settings and visuals too; the answer is No unless you say otherwise. Saved projects, songs and exports are never deleted.
+
+### Your first mix
+
 1. Open the app.
 2. Drag a folder of songs onto the window (or click **Add folder**). Each song is analysed once; this takes a few seconds per song. When you add a **folder**, the Generate mix options appear first so the first mix is made the way you want.
 3. The first mix is made for you automatically. Press **Play**.
@@ -610,7 +623,7 @@ The app's own files have their own icons, and double-clicking one opens it in th
 | `.lmmanalysis` | What the app worked out about a song | Adds the song beside it to the mix |
 
 - If the app is open already, the file opens in that window (you're asked to save first if you have unsaved changes). If that window is busy rendering, a second one opens.
-- There's no installer, so the app tells Windows or Linux about its files when it starts. If you move the app to another folder, start it once from there. It's only done for your user account, and music, video and playlist files are left alone.
+- The Windows installer sets this up. A copy that you unzipped does it when it starts, so if you move it to another folder, start it once from there. It's only done for your user account, and music, video and playlist files are left alone.
 - On Linux this also puts the app in your applications menu.
 - The folder icon is a small hidden file inside the project folder, so it stays when you move the project. A folder that you gave an icon yourself keeps it.
 - Switching the setting off takes the file icons back. Folders that have an icon keep it.
@@ -733,7 +746,7 @@ The visuals need OpenGL 3.3. The app tries the normal route, then EGL (also with
 - **Help > Check for updates…** checks right now.
 - **Help > Check for updates automatically** (also a checkbox in the About window) is on by default. It looks a few seconds after the app starts, at most every six hours. **Untick it to turn updating off completely**: the app then never contacts GitHub on its own.
 - When a newer version exists you are asked: **Install and restart** (downloads and unpacks the build for your system, closes the app, puts the new version in its place and starts it), **Later**, or **Skip this version**. You are asked to save first if you have unsaved changes. Your settings, saved visuals and sessions are not touched. On Windows a small window shows the progress; if something goes wrong there, your old version is kept.
-- **Windows, version 7.5 and older:** the updater in those versions stops at a black window and never finishes. Close that window and download the new version once from the releases page; from 7.5.1 on it works
+- **Windows, version 7.5 and older:** the updater in those versions stops at a black window and never finishes. Close that window and install the new version once from the releases page; from 7.5.1 on it works
 - Only releases that have been *published* count (drafts are invisible). Everything goes over HTTPS to github.com only.
 - A copy run from source (`python -m lazy_mixtape_maker`) never checks on its own, and where the app folder isn't writable the button opens the download page instead.
 

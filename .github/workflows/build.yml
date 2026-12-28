@@ -224,6 +224,37 @@ jobs:
           elif [ "$RUNNER_OS" = "macOS" ]; then ditto -c -k --keepParent "Lazy Mixtape Maker.app" ../artifacts-to-upload/LazyMixtapeMaker-macOS$TAIL.zip;
           else tar czf ../artifacts-to-upload/LazyMixtapeMaker-Linux$TAIL.tar.gz LazyMixtapeMaker; fi
           ls -la ../artifacts-to-upload
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          TAIL=""; if [ "${{ matrix.variant }}" = "stems" ]; then TAIL="-Stems"; fi
+          VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' lazy_mixtape_maker/__init__.py)
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -x "$ISCC" ] || choco install innosetup -y --no-progress
+          MSYS2_ARG_CONV_EXCL="*" "$ISCC" "/DVersion=$VERSION" "/DOutput=LazyMixtapeMaker-Windows$TAIL-Setup" packaging/installer/setup.iss | tail -5
+          ls -la artifacts-to-upload
+      - name: Smoke test - install, start, install again, uninstall
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u packaging/smoke_installer.py artifacts-to-upload/*-Setup.exe 2>&1 | tee log.txt || { echo "::error title=smoke test (installer)::$(tail -c 3500 log.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')"; exit 1; }
+      - name: Mac disk image (drag the app into Applications)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          TAIL=""; if [ "${{ matrix.variant }}" = "stems" ]; then TAIL="-Stems"; fi
+          mkdir dmg && ditto "dist/Lazy Mixtape Maker.app" "dmg/Lazy Mixtape Maker.app" && ln -s /Applications dmg/Applications
+          OUT="artifacts-to-upload/LazyMixtapeMaker-macOS$TAIL.dmg"
+          for i in 1 2 3 4; do          # (hdiutil is now and then told that something is busy)
+            hdiutil create -volname "Lazy Mixtape Maker" -srcfolder dmg -format UDZO -ov "$OUT" && break
+            [ $i = 4 ] && exit 1; sleep 10
+          done
+          M=$(mktemp -d); hdiutil attach "$OUT" -nobrowse -readonly -mountpoint "$M"
+          ls -la "$M"; codesign --verify --deep "$M/Lazy Mixtape Maker.app"; test -L "$M/Applications"
+          "$M/Lazy Mixtape Maker.app/Contents/MacOS/LazyMixtapeMaker" config --help | head -2
+          hdiutil detach "$M"; ls -la artifacts-to-upload
       - uses: actions/upload-artifact@v4
         with:
           name: LazyMixtapeMaker-${{ matrix.name }}${{ matrix.variant == 'stems' && '-Stems' || '' }}

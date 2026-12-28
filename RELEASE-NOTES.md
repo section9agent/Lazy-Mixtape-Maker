@@ -1,26 +1,25 @@
-# Lazy Mixtape Maker 7.6
+# Lazy Mixtape Maker 7.7
 
-Find music videos on YouTube without leaving the app, and icons for all of its files. This also has the Windows update fix from 7.5.1. Your projects work as before.
+A proper installer. This also has everything from 7.6: music videos from YouTube, and icons for the app's files.
 
-## Windows: please download this one by hand
-In 7.5 and older, **Install and restart** stops at a black window and never finishes. Nothing is damaged, but that version can't update itself. Just this once: close the black window and the app, download 7.6 below, unzip it, and use the new folder instead of the old one. Your settings, visuals and projects are kept elsewhere, so they stay. From now on, updating shows its progress and keeps your old version if anything goes wrong.
+## Installing
+- **Windows:** download **Windows-Setup.exe** and run it. No administrator needed. It adds the app to the Start menu, puts a shortcut on the desktop if you like, and sets up the file icons. You can remove it again like any other program.
+- **macOS:** download the **.dmg**, open it, and drag the app into Applications.
+- **Linux and Steam Deck:** unpack the .tar.gz as before.
 
-## Find a video on YouTube
-On a song's **Visual** tab, press **Find a video on YouTube…**:
-- It searches for the artist, the song and "music video". You can change the words or paste a link.
-- Pick one from the list (picture, channel, length and views) and press **Use this video**.
-- It's downloaded into the project's **clips** folder, set as the song's visual, and lined up with the song by its sound.
+**Your settings, visuals and projects carry over by themselves**, from any older version. Once the new one is installed, you can delete the old folder that you unzipped (move out anything of your own that you saved in it).
 
-The first time, it gets two free programs that it needs, yt-dlp and Deno (about 65 MB). After that it keeps yt-dlp working by itself.
+Windows may show a blue "Windows protected your PC" window, because the app isn't signed. Press **More info**, then **Run anyway**.
 
-## Icons, and double-clicking
-- Mixes, visualizations, mashups, visuals backups and song analysis files each have an icon, and open in the app when you double-click them.
-- Project folders have an icon too. Ones you already have get it the next time you open or save them.
-- If the app is open, the file opens in that window.
-- On Linux and Steam Deck, the app is added to your applications menu.
+## Half as many files
+The 9,791 MilkDrop presets are now one file instead of 9,791. That's about half of all the app's files, so installing, unzipping and updating take much less time, and the app takes about 100 MB less space.
 
-You can switch this off with **Settings → App icons on its files and project folders**.
+## Also new, from 7.6
+- **Find a video on YouTube…** on a song's **Visual** tab searches for its music video, downloads the one you pick into the project's **clips** folder, and lines it up with the song.
+- Mixes, mashups and the app's other files have their own icons and open with a double-click. Project folders have an icon too.
+- If you have 7.5 or older on Windows, its **Install and restart** stops at a black window. Close that window and use the installer instead.
 
 ## Downloads
-- **Windows, macOS, Linux:** the standard app.
+- **Windows-Setup.exe, macOS.dmg, Linux.tar.gz:** the standard app.
 - **-Stems** versions: the same, plus the stem engine (stem transitions, Mashup Studio, deep analysis) built in.
+- The **.zip** files are the same apps without an installer. The app's own updater uses them.

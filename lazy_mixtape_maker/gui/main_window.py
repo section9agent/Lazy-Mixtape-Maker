@@ -1360,7 +1360,11 @@ def run(argv):
     w = MainWindow()
     w.show()
     w.inbox = FileInbox(w)
-    QTimer.singleShot(3000, lambda: threading.Thread(target=filetypes.register, name="file types", daemon=True).start())
+    QTimer.singleShot(3000, lambda: threading.Thread(target=lambda: (filetypes.register(), filetypes.note_version()), name="file types",
+                                                     daemon=True).start())
+    if sys.platform == "win32":                    # (the installer asks you to close the app while this is there: setup.iss)
+        import ctypes
+        w.mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "LazyMixtapeMaker.Running")
     QTimer.singleShot(600, lambda: threading.Thread(target=dsp.warm, name="LoadFilters", daemon=True).start())
     if os.environ.get("LMM_SAY_STARTED"):          # (packaging/smoke_app.py waits for this)
         QTimer.singleShot(4000, lambda: Path(os.environ["LMM_SAY_STARTED"]).write_text(w.windowTitle(), encoding="utf-8"))

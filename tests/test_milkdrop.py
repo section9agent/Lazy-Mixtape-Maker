@@ -319,12 +319,16 @@ def _spin(app, n=10):
         time.sleep(0.05)
 
 
-def test_milk_browser_lists_and_adds(app, lib, tmp_path, monkeypatch):
+@pytest.mark.parametrize("zipped", [False, True])
+def test_milk_browser_lists_and_adds(app, lib, tmp_path, monkeypatch, zipped):
     pack = tmp_path / "pack"
     for cat, names in (("Hypnotic", ["Alpha - one", "Beta - two"]), ("Supernova", ["Gamma - boom"])):
         (pack / cat / "sub").mkdir(parents=True)
         for n in names:
             (pack / cat / "sub" / f"{n}.milk").write_text(PRESET.replace("0.020000", str(len(n))))
+    if zipped:                                    # (as in the packaged app)
+        import shutil
+        pack = Path(shutil.make_archive(str(tmp_path / "presets"), "zip", pack))
     monkeypatch.setenv("LMM_MILKDROP_PACK", str(pack))
     from lazy_mixtape_maker.gui.milk_browser import MilkBrowser
     b = MilkBrowser(lib)
@@ -337,6 +341,7 @@ def test_milk_browser_lists_and_adds(app, lib, tmp_path, monkeypatch):
     b.items.setCurrentRow(0)
     b.add_selected()
     assert len(b.added) == 1 and b.added[0].is_milk and b.added[0].energy == "high"
+    assert b.added[0].category == "Supernova" and b.added[0].name == "Gamma - boom" and b.added[0].source == PRESET.replace("0.020000", "12")
     assert lib.get(b.added[0].id) is not None
     b.done(0)
 
