@@ -101,6 +101,13 @@ def main(app: str) -> int:
             ok = False
             print(said[-3000:])
     if ok:
+        pack = [p for p in Path(app).resolve().parent.parent.rglob("milkdrop/presets.zip")]
+        os.environ["LMM_MILKDROP_PACK"] = str(pack[0]) if pack else ""
+        from lazy_mixtape_maker import milkdrop
+        found = [p for ps in milkdrop.browse().values() for p in ps]
+        ok = len(found) > 9000 and milkdrop.looks_like_preset(found[4321].read_text(errors="replace"))
+        print("MilkDrop presets:", len(found), "" if ok else "- the pack is missing or broken")
+    if ok:
         ok = disc(app, work, env)
     print("SMOKE TEST", "PASSED" if ok else "FAILED")
     return 0 if ok else 1

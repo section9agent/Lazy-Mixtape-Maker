@@ -12,7 +12,8 @@ jobs:
       - run: pip install pillow pywinauto
       - shell: bash
         run: |
-          mkdir dist && cd dist && curl -sL -o ../a.zip "https://github.com/section9agent/Lazy-Mixtape-Maker/releases/download/v7.5.1/LazyMixtapeMaker-Windows${{ matrix.tail }}.zip" && 7z x -y ../a.zip > /dev/null && cd ..
+          mkdir dist && cd dist && curl -sL -o ../a.zip "https://github.com/section9agent/Lazy-Mixtape-Maker/releases/download/v7.5.1/LazyMixtapeMaker-Windows${{ matrix.tail }}.zip" && 7z x -y ../a.zip > /dev/null && cd LazyMixtapeMaker/_internal/milkdrop/presets && 7z a -tzip ../presets.zip . > /dev/null && cd .. && rm -rf presets && cd ../../../..
+          find dist -type f | wc -l
           sed -i '/register-files/d' packaging/installer/setup.iss
           time MSYS2_ARG_CONV_EXCL="*" "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DVersion=7.7" "/DOutput=Setup" packaging/installer/setup.iss | tail -4
           ls -la artifacts-to-upload a.zip

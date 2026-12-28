@@ -6,7 +6,7 @@ everywhere a Shadertoy visual goes (the app's picks, per-song choices, the studi
 
 Where things are found:
   libprojectM      LMM_PROJECTM_LIB, the packaged app's projectm/ folder, packaging/projectm, the system
-  the preset pack  LMM_MILKDROP_PACK, the packaged app's milkdrop/presets, packaging/milkdrop/presets
+  the preset pack  LMM_MILKDROP_PACK, the packaged app's milkdrop/presets.zip, packaging/milkdrop/presets (a folder or a zip)
   textures         LMM_MILKDROP_TEXTURES, the packaged app's milkdrop/textures, packaging/milkdrop/textures
   featured set     lazy_mixtape_maker/assets/milkdrop/featured (featured.json + the .milk files + textures/)
 """
@@ -18,8 +18,9 @@ import json
 import os
 import re
 import sys
+import zipfile
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import numpy as np
 
@@ -55,12 +56,36 @@ def featured_dir() -> Path:
 def _first_dir(env: str, sub: str) -> Path | None:
     cands = [os.environ.get(env, "")]
     if _bundle():
-        cands.append(str(_bundle() / "milkdrop" / sub))
+        cands += [str(_bundle() / "milkdrop" / (sub + ".zip")), str(_bundle() / "milkdrop" / sub)]
     cands.append(str(_repo() / "packaging" / "milkdrop" / sub))
     for c in cands:
-        if c and Path(c).is_dir():
+        if c and (Path(c).is_dir() or (c.lower().endswith(".zip") and Path(c).is_file())):
             return Path(c)
     return None
+
+
+@lru_cache(maxsize=2)
+def _zip(path: str, stamp: int) -> zipfile.ZipFile:
+    return zipfile.ZipFile(path)
+
+
+class Packed:
+    """A preset inside the packaged app's presets.zip. (As files of their own the ten thousand presets made up half of the
+    app's files, and took most of the time that unzipping, installing and updating it took.) Used like the Path of a file."""
+
+    def __init__(self, archive: Path, inner: str):
+        self.archive, self.inner, self._p = archive, inner, PurePosixPath(inner)
+        self.name, self.stem, self.suffix, self.parts = self._p.name, self._p.stem, self._p.suffix, self._p.parts
+
+    def read_text(self, encoding: str = "utf-8", errors: str = "strict") -> str:
+        try:
+            data = _zip(str(self.archive), self.archive.stat().st_mtime_ns).read(self.inner)
+        except (KeyError, zipfile.BadZipFile) as e:
+            raise OSError(f"{self.name} couldn't be read: {e}") from None
+        return data.decode(encoding, errors).replace("\r\n", "\n").replace("\r", "\n")       # (as Path.read_text does)
+
+    def __str__(self) -> str:
+        return f"{self.archive}/{self.inner}"
 
 
 def pack_dir() -> Path | None:
@@ -172,7 +197,7 @@ def looks_like_preset(text: str) -> bool:
 
 def preset_name(path) -> str:
     """A readable name from a preset's file name ("Author - Title"), without the pack's edit notes."""
-    stem = Path(path).stem
+    stem = path.stem if isinstance(path, Packed) else Path(path).stem
     name = re.split(r"\s+---\s+|\s+nz\+", stem)[0].replace("_", " ")
     name = re.sub(r"\s+", " ", name).strip(" -")
     return (name[:57].rstrip(" -,") + "…") if len(name) > 60 else (name or "MilkDrop preset")
@@ -203,6 +228,8 @@ def energy_for(category: str) -> str:
 def category_of(path) -> str:
     """The pack category a preset file is in (its top folder in the pack - presets sit in Category/Author/),
     or for a file from elsewhere, the nearest folder named like a category."""
+    if isinstance(path, Packed):
+        return path.parts[0].lstrip("! ").strip() if len(path.parts) > 1 else ""
     p = Path(path).resolve()
     root = pack_dir()
     if root is not None:
@@ -240,15 +267,21 @@ def featured() -> list[dict]:
     return list(_featured_cached(f.stat().st_mtime if f.exists() else 0.0))
 
 
-def browse(query: str = "") -> dict[str, list[Path]]:
+def browse(query: str = "") -> dict[str, list]:
     """Category -> preset files of the full pack (or of the featured set when the pack isn't installed),
     filtered by words in the file name."""
     words = [w for w in (query or "").lower().split() if w]
     root = pack_dir()
-    out: dict[str, list[Path]] = {}
+    out: dict[str, list] = {}
     if root is None:
         for it in featured():
             out.setdefault(it["category"], []).append(Path(it["path"]))
+    elif root.is_file():
+        for n in _zip(str(root), root.stat().st_mtime_ns).namelist():
+            p = Packed(root, n)
+            if p.suffix.lower() == ".milk" and len(p.parts) > 1 and category_of(p).lower() != "transition":
+                out.setdefault(category_of(p), []).append(p)
+        out = {c: sorted(out[c], key=lambda p: p.name.lower()) for c in sorted(out)}
     else:
         for cat in sorted(d for d in root.iterdir() if d.is_dir()):
             name = cat.name.lstrip("! ").strip()

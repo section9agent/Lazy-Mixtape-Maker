@@ -927,7 +927,10 @@ class ShaderLibrary:
     def add_milk(self, path_or_text, name: str = "", energy: str | None = None) -> Shader:
         """A MilkDrop preset, from a .milk file (the pictures it uses that sit beside it come too) or its text."""
         p = None
-        if isinstance(path_or_text, Path) or (isinstance(path_or_text, str) and "\n" not in path_or_text
+        if isinstance(path_or_text, milkdrop.Packed):
+            p = path_or_text
+            text = p.read_text(encoding="utf-8", errors="replace")
+        elif isinstance(path_or_text, Path) or (isinstance(path_or_text, str) and "\n" not in path_or_text
                                               and path_or_text.lower().endswith(".milk")):
             p = Path(path_or_text)
             text = p.read_text(encoding="utf-8", errors="replace")
@@ -939,7 +942,7 @@ class ShaderLibrary:
         sh = self.add(name or (milkdrop.preset_name(p) if p else "MilkDrop preset"), text,
                       origin="file" if p else "pasted", energy=energy or milkdrop.energy_for(cat), check=False,
                       kind="milkdrop", category=cat)
-        if p is not None:                     # its own textures, when they're beside it
+        if isinstance(p, Path):               # its own textures, when they're beside it
             want = milkdrop.referenced_textures(text)
             files = [f for f in p.parent.iterdir() if f.is_file() and f.suffix.lower() in milkdrop.TEX_EXT
                      and f.stem.lower() in want] if want else []

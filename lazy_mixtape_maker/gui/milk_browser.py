@@ -128,7 +128,7 @@ class MilkBrowser(QDialog):
                 if words and not all(w in p.stem.lower() for w in words):
                     continue
                 it = QListWidgetItem(milkdrop.preset_name(p) + ("" if cat != ALL else f"   · {c}"))
-                it.setData(Qt.ItemDataRole.UserRole, str(p))
+                it.setData(Qt.ItemDataRole.UserRole, p)
                 it.setData(Qt.ItemDataRole.UserRole + 1, c)
                 it.setToolTip(p.name)
                 self.items.addItem(it)
@@ -137,8 +137,8 @@ class MilkBrowser(QDialog):
                     break
         self.status.setText(f"{shown} shown" + (" (search to narrow it down)" if shown >= 3000 else ""))
 
-    def _selected(self) -> list[tuple[Path, str]]:
-        return [(Path(it.data(Qt.ItemDataRole.UserRole)), it.data(Qt.ItemDataRole.UserRole + 1))
+    def _selected(self) -> list[tuple]:
+        return [(it.data(Qt.ItemDataRole.UserRole), it.data(Qt.ItemDataRole.UserRole + 1))
                 for it in self.items.selectedItems()]
 
     # ------------------------------------------------------------ adding
@@ -164,7 +164,7 @@ class MilkBrowser(QDialog):
         it = self.items.currentItem()
         if it is None:
             return
-        p = Path(it.data(Qt.ItemDataRole.UserRole))
+        p = it.data(Qt.ItemDataRole.UserRole)
         try:
             text = p.read_text(encoding="utf-8", errors="replace")
         except OSError as e:

@@ -35,7 +35,15 @@ if os.environ.get("LMM_REQUIRE_MILKDROP") and not _pm_files:
 binaries += [(str(p), "projectm") for p in _pm_files]
 for _sub in ("presets", "textures"):
     _d = ROOT / "packaging" / "milkdrop" / _sub
-    if _d.is_dir():
+    if _d.is_dir() and _sub == "presets":     # one file instead of ten thousand (see milkdrop.Packed)
+        import zipfile
+        _zip = ROOT / "build" / "presets.zip"
+        _zip.parent.mkdir(exist_ok=True)
+        with zipfile.ZipFile(_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as _z:
+            for _f in sorted(p for p in _d.rglob("*") if p.is_file()):
+                _z.write(_f, _f.relative_to(_d).as_posix())
+        datas += [(str(_zip), "milkdrop")]
+    elif _d.is_dir():
         datas += [(str(_d), f"milkdrop/{_sub}")]
     elif os.environ.get("LMM_REQUIRE_MILKDROP"):
         raise SystemExit(f"packaging/milkdrop/{_sub} is missing - fetch it first (see build.yml)")
