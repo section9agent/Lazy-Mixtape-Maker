@@ -263,6 +263,7 @@ class MilkBrowser(TaskMixin, QDialog):
         self.refill()
 
     def refill(self):
+        self._debounce.stop()                                  # (a search still waiting would wipe a newer message)
         cur = self.cats.currentItem()
         cat = cur.data(Qt.ItemDataRole.UserRole) if cur else ALL
         words = [w for w in self.search.text().lower().split() if w]
