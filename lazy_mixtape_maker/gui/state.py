@@ -204,8 +204,8 @@ class AppState(QObject):
             self._sounds_different = False
             self.preview_path = None
 
-    def edit(self, fn, *, audio: bool = True):
-        """Run fn(plan, library) as one undoable edit."""
+    def edit(self, fn, *, audio: bool = True, merge: bool = False):
+        """Run fn(plan, library) as one undoable edit. merge: it belongs to the edit before it (a key held down)."""
         snap = self._snap()
         try:
             fn(self.plan, self.lib)
@@ -213,7 +213,7 @@ class AppState(QObject):
             self._restore(snap)
             self.changed.emit()
             raise
-        if not self._gesture:
+        if not self._gesture and not merge:
             self._push(snap)
         self._mark(audio)
 

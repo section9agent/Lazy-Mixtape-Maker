@@ -16,6 +16,7 @@ from ..video import MODE_LABELS, MODES, resolve_assignments, shows_own_video
 from .fit import FitTabs
 from .lazy import VisualItem, WhenSeen, on_screen
 from ..visuals import VISUAL_SOURCES, visual_label
+from .picture_menu import PictureMenu
 from .state import AppState
 from .workers import ThumbWorker
 
@@ -355,9 +356,7 @@ class TransitionTab(_Tab):
         lay.addWidget(self.head)
         box = QGroupBox("How the next song comes in")
         form = QFormLayout(box)
-        self.type = QComboBox()
-        for k, v in TRANSITION_LABELS.items():
-            self.type.addItem(v, k)
+        self.type = PictureMenu("tr")
         self.beats = QSpinBox()
         self.beats.setRange(0, 128)
         self.beats.setSuffix(" beats")
@@ -380,8 +379,8 @@ class TransitionTab(_Tab):
         self.stems_btn.clicked.connect(self._split)
         lay.addWidget(self.stems_note)
         lay.addWidget(self.stems_btn)
-        hint = QLabel("Tip: you can also drag a song left or right in the timeline to change how long it "
-                      "overlaps the one before it.")
+        hint = QLabel("Tip: you can also drag a song left or right in the timeline, or nudge it with the arrow keys, "
+                      "to change how long it overlaps the one before it.")
         hint.setWordWrap(True); hint.setStyleSheet("color:#8b93a1")
         lay.addWidget(hint)
         lay.addStretch(1)
@@ -474,9 +473,7 @@ class EffectsTab(_Tab):
         self.list.setMaximumHeight(120)
         lay.addWidget(self.list)
         row = QHBoxLayout()
-        self.kind = QComboBox()
-        for k, v in fxmod.EFFECT_TYPES.items():
-            self.kind.addItem(v["label"], k)
+        self.kind = PictureMenu("fx")
         self.add_start = QPushButton("Add at start")
         self.add_end = QPushButton("Add at end")
         row.addWidget(self.kind, 1); row.addWidget(self.add_start); row.addWidget(self.add_end)

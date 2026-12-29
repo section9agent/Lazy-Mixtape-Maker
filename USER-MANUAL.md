@@ -176,7 +176,14 @@ Big mixes (a couple of hundred songs, several hours) stay smooth: the timeline o
 | An **effect** | Move the effect in time. |
 | An effect's **right end** (the two little lines) | Make the effect longer or shorter. |
 
-While you drag, a small box next to the pointer shows the new value (beats and seconds). **Click** a transition's badge to open it in the **Transition** tab. With an effect selected, the **← →** arrow keys nudge it by a quarter beat (**Shift**: a whole beat).
+While you drag, a small box next to the pointer shows the new value (beats and seconds). **Click** a transition's badge to open it in the **Transition** tab.
+
+**Nudge with the arrow keys.** Click something in the timeline, then press **←** or **→**:
+
+- **A song** moves by one beat (**Shift**: a bar, four beats) against the song before it. ← starts it earlier, so the blend gets longer; → starts it later, so the blend gets shorter. The songs after it move along. The first song starts the mix, so it stays where it is.
+- **An effect** moves by a quarter beat (**Shift**: a whole beat).
+
+You can hold the key down. One **Undo** takes the whole move back.
 
 Movements snap to beats.
 
@@ -213,6 +220,8 @@ The map is used everywhere the beats matter: lining songs up in blends, stem tra
   - **Power down**: this song slows to a stop like a switched-off turntable, and the next one starts.
 
   The AI uses these now and then among its bass swaps and crossfades.
+
+  Every style in the menu has a picture: **blue** is this song, **pink** is the next one, and thicker is louder. Stem transitions have four rows, from top to bottom: singer, music (guitars in a guitar swap), drums and bass. The other styles have two: treble and bass. A line moves through the picture of the one you point at.
 - **Blend length**: in beats (4 beats = 1 bar).
 - **Effects at this transition**: untick to turn off every effect around this blend, both the AI's and yours. They are only muted, so ticking it again brings them back.
 - **Back to the AI's choice**.
@@ -239,6 +248,8 @@ Pick the visual for the selected song (used in video export). See [Making a vide
 ## 7. Effects
 
 Open the **Effects** tab for the selected song. Use **Add at start** or **Add at end**, then adjust the effect's timing and settings. Select an effect in the list or click its block on the timeline. **Remove effect** deletes it.
+
+The menu shows a picture of each effect, made by running it on a real piece of music: the shaded part is where the effect works. The top half is the left ear and the bottom half the right ear. Pink is bass, turquoise is treble.
 
 | Effect | What it does | Main settings |
 |---|---|---|
@@ -465,7 +476,7 @@ Choose the default for the whole video under **Videos of another shape** in the 
 
 ### Video transitions
 
-The **Video transitions** tab chooses how the picture changes at each song change. There are 20:
+The **Video transitions** tab chooses how the picture changes at each song change. The menu shows a picture of each one, and it plays when you point at it. There are 20:
 
 - **Classic (12):** crossfade, dip to black, dip to white, wipe, push / slide, circle iris, clock wipe, zoom through, noise dissolve, pixelate, blinds, swirl.
 - **♪ Rhythm (8):** beat zoom, beat flash, beat shake + RGB split, glitch slices, bass ripple, beat strobe, beat mosaic, kick spin. These measure the kick and bass of your music at every frame and pulse with it.

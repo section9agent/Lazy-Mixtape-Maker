@@ -90,6 +90,10 @@ class TimelineWidget(QWidget):
         self._fonts: dict = {}
         self._widths: dict = {}            # text -> its width on a badge
         self._waves: dict = {}             # song id -> (its waveform as saved, the same as an array)
+        self._quiet = QTimer(self)         # (takes the box away again after a nudge)
+        self._quiet.setSingleShot(True)
+        self._quiet.setInterval(1500)
+        self._quiet.timeout.connect(self._hush)
         self._want_scroll = None           # where a zoom wants the view scrolled to
         state.changed.connect(self._refresh)
         state.selection.connect(self.update)
@@ -246,7 +250,7 @@ class TimelineWidget(QWidget):
         x = self.playhead * self.pps + 20
         p.setPen(QPen(QColor("#ff5d73"), 2))
         p.drawLine(QPointF(x, 0), QPointF(x, self.height()))
-        if self._readout and self._drag is not None:
+        if self._readout:
             self._paint_readout(p)
 
     def _paint_transition(self, p: QPainter, i: int, slot, rect: QRectF):
@@ -502,6 +506,8 @@ class TimelineWidget(QWidget):
             return (f"<b>{e.type}</b> · {abs(e.offset) / beat:.2f} beats {where} · lasts {e.duration / beat:.2f} beats<br>"
                     "Drag to move it, drag its right end to make it longer or shorter.<br>"
                     "Arrow keys nudge it (Shift: a whole beat).")
+        if hit[0] == "track" and hit[1] == self.state.sel and hit[1] > 0:
+            return "Drag it, or use the left and right arrow keys, to move it a beat at a time (Shift: a bar)."
         if hit[0] == "trans":
             tr = plan.transition_after(hit[1] - 1)
             secs = planmod.overlap_seconds(plan, tr)
@@ -509,7 +515,7 @@ class TimelineWidget(QWidget):
                     "Drag left for a longer blend, right for a shorter one. Click to edit it.")
         return ""
 
-    def _set_blend(self, i: int, beats: int):
+    def _set_blend(self, i: int, beats: int, merge: bool = False):
         st = self.state
 
         def fn(p, lib):
@@ -518,7 +524,7 @@ class TimelineWidget(QWidget):
             if beats > 0 and tr.type in ("cut", "cut_fx"):
                 new_type = "crossfade" if beats < 16 else "eq_swap"
             planmod.set_transition(p, lib, i - 1, new_type, beats)
-        st.edit(fn)
+        st.edit(fn, merge=merge)
 
     def mouseMoveEvent(self, ev):
         pos = ev.position()
@@ -610,23 +616,53 @@ class TimelineWidget(QWidget):
         self.update()
 
     def keyPressEvent(self, ev):
-        """Arrow keys nudge the selected effect by a quarter beat (Shift: a whole beat)."""
+        """The left and right arrow keys nudge what's selected: an effect by a quarter beat (Shift: a whole beat), or
+        a song by a beat (Shift: a bar). A key held down is one undo step."""
         st = self.state
         k = ev.key()
-        if k not in (Qt.Key.Key_Left, Qt.Key.Key_Right) or not st.sel_fx or st.sel < 0:
+        if k not in (Qt.Key.Key_Left, Qt.Key.Key_Right) or not 0 <= st.sel < len(st.plan.tracks) or self._drag:
             return super().keyPressEvent(ev)
+        way = 1 if k == Qt.Key.Key_Right else -1
+        big = bool(ev.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         plan = st.plan
-        try:
-            t = plan.tracks[st.sel]
-            e = next(x for x in t.effects if x.id == st.sel_fx)
-        except (IndexError, StopIteration):
-            return super().keyPressEvent(ev)
-        beat = 60.0 / (t.bpm or plan.master_bpm)
-        step = beat * (1.0 if ev.modifiers() & Qt.KeyboardModifier.ShiftModifier else 0.25)
-        off = e.offset + (step if k == Qt.Key.Key_Right else -step)
-        off = max(0.0, off) if e.anchor == "start" else min(0.5 * beat, off)
-        st.edit(lambda p, lib: planmod.update_effect(p, st.sel, e.id, offset=float(off)))
+        t = plan.tracks[st.sel]
+        e = next((x for x in t.effects if x.id == st.sel_fx), None) if st.sel_fx else None
         ev.accept()
+        if e is None:
+            return self._nudge_song(st.sel, way * (4 if big else 1), ev.isAutoRepeat())
+        beat = 60.0 / (t.bpm or plan.master_bpm)
+        off = e.offset + way * beat * (1.0 if big else 0.25)
+        off = max(0.0, off) if e.anchor == "start" else min(0.5 * beat, off)
+        st.edit(lambda p, lib: planmod.update_effect(p, st.sel, e.id, offset=float(off)), merge=ev.isAutoRepeat())
+
+    def _nudge_song(self, i: int, beats: int, held: bool = False):
+        """Move a song later (or earlier: beats < 0) against the one before it, like dragging its middle."""
+        st = self.state
+        tr = st.plan.transition_after(i - 1) if i > 0 else None
+        if tr is None:
+            return self._say(i, "The first song starts the mix: nudge the ones after it")
+        full = tr.overlap_beats * 60.0 / planmod.tr_tempo(st.plan, tr)
+        if beats > 0 and tr.overlap_beats == 0:
+            return self._say(i, "It can't start any later: the two songs don't overlap")
+        if beats < 0 and (tr.overlap_beats >= 128 or planmod.overlap_seconds(st.plan, tr) < full - 0.01):
+            return self._say(i, "It can't start any earlier")
+        self._set_blend(i, min(128, max(0, tr.overlap_beats - beats)), held)
+        tr = st.plan.transition_after(i - 1)
+        self._say(i, f"{TRANS_SHORT.get(tr.type, tr.type)} · {tr.overlap_beats} beats"
+                     f" ({planmod.overlap_seconds(st.plan, tr):.1f} s)")
+
+    def _say(self, i: int, text: str):
+        """Show the small box at the start of a song for a moment."""
+        r, seen = self._rects()[1][i], self.visibleRegion().boundingRect()        # (kept in the part you can see)
+        self._readout = text
+        self._readout_at = QPointF(max(r.left(), seen.left()), min(r.top() + 40, max(seen.bottom() - 4, RULER_H + 40)))
+        self._quiet.start()
+        self.update()
+
+    def _hush(self):
+        if self._drag is None:
+            self._readout = ""
+            self.update()
 
     def mousePressEvent(self, ev):
         if ev.button() != Qt.MouseButton.LeftButton:

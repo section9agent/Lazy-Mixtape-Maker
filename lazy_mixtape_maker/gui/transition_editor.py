@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from .. import transitions as tr
 from .lazy import WhenSeen
+from .picture_menu import PictureMenu
 from .state import AppState
 
 
@@ -27,12 +28,7 @@ class TransitionEditor(QWidget):
         self.body = QWidget()
         f = QFormLayout(self.body)
         f.setContentsMargins(0, 0, 0, 0)
-        self.type = QComboBox()
-        for k, label, kind, _ in tr.TRANSITIONS:
-            self.type.addItem(("♪ " if kind == "rhythm" else "") + label, k)
-        self.type.insertSeparator(self.type.count())
-        for k, label in tr.RANDOM_CHOICES.items():
-            self.type.addItem("🎲 " + label, k)
+        self.type = PictureMenu("video")
         self.type.setToolTip("Classic transitions, and ♪ ones that react to the kick and bass of the music.")
         self.duration = QDoubleSpinBox(); self.duration.setRange(0, 60); self.duration.setSingleStep(0.5)
         self.duration.setSuffix(" s"); self.duration.setSpecialValueText("Automatic")
