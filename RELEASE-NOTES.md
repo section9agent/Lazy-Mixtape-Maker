@@ -1,22 +1,12 @@
-# Lazy Mixtape Maker 8.0
+# Lazy Mixtape Maker 8.1
 
-Put your mix on an actual cassette. Yes, a real one.
+A newer engine for the MilkDrop visuals.
 
-## Make a real mixtape
-**Make a real mixtape** (Ctrl+Shift+T) splits your mix over the sides of **60 or 90-minute tapes**:
-
-- Each side gets as many whole songs as fit. Where a side ends there's no transition: the song plays to its end, and the next one starts the next side from its beginning.
-- A longer mix carries on on a second tape, or a third. The sides are A, B, C, D and so on.
-- You get an audio file for each side, in any format the app can make.
-- And something to print: a **J-card** for each tape (name on the spine and cover, track list inside, tape number) and a **label** for each side, all in the app's new look. Print them at 100%, then cut and fold at the marks.
-
-There's a command for it too: `lmm tape`.
-
-## MilkDrop: a picture browser, and a smaller app
-- The app now comes with **20 MilkDrop visuals** instead of 60 plus a pack of 9,800. Mixes that use one of the old ones still work.
-- **Add MilkDrop…** shows the whole pack as **pictures**. They're downloaded as you scroll. Click one to watch it move, double-click to add it.
-- Want them all for offline? **Download them all…** gets the pack in one go (about 32 MB).
-- Each download of the app is 25 to 30 MB smaller.
+## MilkDrop
+- **More presets draw the way they should.** The app now uses the December 2026 version of projectM, which draws its MilkDrop visuals. In a test of 820 presets, 15 had code the old version couldn't run. The new one has trouble with 1.
+- **Faster.** Drawing the same 820 presets took about a quarter less time.
+- Some presets look different from before, because parts of them that used to be skipped now work. If a visual in one of your mixes changed and you liked the old look better, pick another one for that song.
+- The built-in visuals look the way they did.
 
 ## Installing
 - **Windows:** download **Windows-Setup.exe** and run it over the old version, or let the app update itself. No administrator needed. Your settings, visuals and projects stay.

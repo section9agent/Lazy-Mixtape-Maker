@@ -90,8 +90,8 @@ MilkDrop presets (`.milk`) are a second kind of visual, drawn by [libprojectM](h
 pack as pictures, downloads them from GitHub as they come into view (or all at once), and imports `.milk` files. The packaged apps carry the
 [texture pack](https://github.com/projectM-visualizer/presets-milkdrop-texture-pack). `tools/make_milk_index.py` remakes the list of presets.
 
-Running from source, MilkDrop needs libprojectM 4.2 from its master branch (the build uses commit `9e26f5b`
-of 20 Nov 2026; it needs `projectm_set_frame_time` and `projectm_opengl_render_frame_fbo`, which release 4.1.8,
+Running from source, MilkDrop needs libprojectM 4.2 from its master branch (the build uses commit `666e068`
+of December 2026; it needs `projectm_set_frame_time` and `projectm_opengl_render_frame_fbo`, which release 4.1.8,
 the newest release, doesn't have). Build it with
 `cmake -DBUILD_SHARED_LIBS=ON -DENABLE_PLAYLIST=OFF` and point `LMM_PROJECTM_LIB` at the library file
 (or install it into `packaging/projectm`). `LMM_MILKDROP_TEXTURES` (or `packaging/milkdrop/textures`) is where the

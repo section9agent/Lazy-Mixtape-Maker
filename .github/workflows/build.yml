@@ -10,7 +10,7 @@ on:
 env:
   # MilkDrop: libprojectM from the first commit with the frame-time and render-to-texture calls the app uses
   # (release 4.1 lacks them), and the texture pack, all pinned so every build is the same.
-  PROJECTM_COMMIT: 9e26f5b5bf89b015f197a16a61bcb21f4946d985
+  PROJECTM_COMMIT: 666e06826a44817cf593e86b6a18e9b66394a566
   TEXTURES_COMMIT: 6368812f27bc747b517218fbf89d21d59afce4d9
   # The Jaguar CD's Virtual Light Machine runs in Virtual Jaguar (libretro core, GPL-3), pinned and patched with
   # packaging/jaguar/virtualjaguar-lmm.patch (the music goes in through the Jaguar's I2S input).
