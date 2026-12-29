@@ -318,6 +318,31 @@ A WAV longer than about 6¾ hours is too big for the ordinary WAV format (4 GB),
 
 Along with the audio, a **.cue** file and a plain-text **track list** are saved next to it, with a track break where each song comes in. Use **Cue sheet** (bottom tab) to see the list, **Copy track list** to paste it somewhere, or **Save cue sheet…** to save it on its own.
 
+### Making a real mixtape
+**Make a real mixtape** (Ctrl+Shift+T) gets your mix ready to record onto cassettes. Choose the tape you have:
+
+- **60 minutes:** 30 minutes on each side
+- **90 minutes:** 45 minutes on each side
+
+The app fills each side with as many whole songs as fit. **Where a side ends there's no transition:** the last song plays to its own end, and the next side starts with the next song from its beginning. The other transitions stay as you made them. If the mix is longer than one tape, it carries on on another, and the sides are called A, B, C, D and so on. The window shows which songs land on which side, and what the card and labels look like. You can change the name that's printed.
+
+Then choose the audio format and a folder. The app makes a folder there with:
+
+- **An audio file for each side**, such as `Friday Night Drive - Side A.wav`. Untick **Save the audio for each side too** if you only want the card and labels.
+- **A J-card for each tape** (PNG): the mix's name on the spine and the cover, the track list on the inside, and the tape's number if there's more than one.
+- **A label for each side** (PNG), one picture per file. The hole for the cassette's window is see-through.
+- **A track list** as plain text.
+
+**Recording:** play a side's file on your computer with the cassette deck recording. Let the tape run about 5 seconds first: the clear strip at the start doesn't record.
+
+**Printing:** print at 100% ("actual size"), not "fit to page". Everything is 300 dpi. The card is 6.61 × 3.99 inches: cut along the solid marks and fold at the dashed ones. A label is 3.7 × 1.77 inches.
+
+Good to know:
+
+- A song that's longer than a whole side is faded out when the side ends. The window warns you.
+- In a mix of short clips, a song at the end of a side keeps the clip's length.
+- If you cut the end off a song by hand and it lands at the end of a side, it plays to its real end there.
+
 ---
 
 ## 10. Making a video
@@ -672,6 +697,7 @@ The app's own files have their own icons, and double-clicking one opens it in th
 | Ctrl+Shift+G | Project settings (mix window and Visualization Studio) |
 | Space | Play / pause |
 | Ctrl+E / Ctrl+Shift+E / Ctrl+Alt+E | Export audio / Export video / Export both |
+| Ctrl+Shift+T | Make a real mixtape |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |
 | Delete | Remove the selected song |
 | Ctrl+Shift+V | Visualization Studio |
@@ -716,6 +742,7 @@ lmm mix songs/ -o clips.mp3 --mode clips            short highlight clips
 lmm mix songs/ -o mix.m4a --quality 192             any format: .wav .flac .aiff .mp3 .m4a .ogg .opus (--quality alac: lossless .m4a)
 lmm show mix.lmm                                    print tracklist, transitions, effects
 lmm render mix.lmm -o again.wav --library "D:/Music"
+lmm tape mix.lmm -o tapes/ --minutes 60             the audio of each side of a real cassette, a J-card and labels
 lmm video mix.lmm -o mix.mp4 --mode random          add --no-overlay to hide the card
 lmm disc mix.lmm -o mix.iso --menu cassette          a DVD (add --kind bluray for a Blu-ray)
 lmm disc --list-menus                               the menu styles
@@ -881,21 +908,22 @@ MilkDrop presets are visuals like any other. The app can pick them for songs, yo
 They always react to your music. In a video every frame is drawn with the exact music at that moment, so the beat lines up however long the export takes. Live previews before there's a mix use a made-up beat.
 
 ### What comes with the app
-- **60 featured presets**, picked by hand: six from each category (Dancer, Drawing, Fractal, Geometric, Hypnotic, Particles, Reaction, Sparkle, Supernova and Waveform). They're in the library from the start, like the built-in Shadertoy visuals.
-- **The full "Cream of the Crop" pack**: 9,795 presets compiled and sorted by Jason Fletcher (ISOSCELES), the pack projectM itself ships, plus the MilkDrop texture pack that many presets draw with.
+- **20 presets**, picked by hand: two from each category (Dancer, Drawing, Fractal, Geometric, Hypnotic, Particles, Reaction, Sparkle, Supernova and Waveform). They're in the library from the start, like the built-in Shadertoy visuals. (Up to version 7.9 there were 60. Mixes that use one of the others still work.)
+- **Thousands more to download**, one at a time or all at once: the "Cream of the Crop" pack, compiled and sorted by Jason Fletcher (ISOSCELES). The pictures that many presets draw with come with the app.
 
 ### The MilkDrop browser
-Open it with **Add MilkDrop…** (Shader library, or the Visuals tab).
+Open it with **Add MilkDrop…** (Shader library, or the Visuals tab). It shows the 9,791 presets of the "Cream of the Crop" pack as pictures. A preset is downloaded when you scroll to it, and kept, so this needs the internet.
 
 - Pick a **category** on the left, or type in **Search** (it matches words in the preset's name, which includes its author).
-- Click a preset to watch it live on the right.
-- **Add to my visuals** adds the selected presets (Ctrl/Shift-click to pick several, or double-click one). How intense a preset is comes from its category: Supernova, Sparkle, Particles and Dancer are intense; Hypnotic, Waveform and Drawing are calm. Change it afterwards under **Suits**.
+- Click a preset to watch it move on the right.
+- **Add to my visuals** adds the selected presets (Ctrl/Shift-click to pick several, or double-click one). How intense a preset is comes from its category: Supernova, Sparkle, Particles and Dancer are intense; Hypnotic, Waveform and Drawing are calm. Change it afterwards under **Suits**. What you've added is on your computer for good, no internet needed.
+- **Download them all…** gets the whole pack at once (about 32 MB), so you can look through it without internet too. **Remove the download** takes it away again; what you've added stays.
 - **Import .milk files…** adds presets from your computer (any MilkDrop 1 or 2 preset). Picture files the preset uses that sit next to it are kept with it.
 
 You can also paste a preset's text into **Add from Shadertoy…** (the Paste code tab): the app recognises it and adds it as MilkDrop.
 
 ### Editing, sharing, backing up
-- **View/Edit Preset** shows the preset's text. For your own presets you can rename it and change the text (**Save changes** checks it's still a preset). The featured presets are view-only.
+- **View/Edit Preset** shows the preset's text. For your own presets you can rename it and change the text (**Save changes** checks it's still a preset). The ones that came with the app are view-only.
 - **Remix** isn't offered for MilkDrop, because presets already react to the music.
 - **Export…** saves a preset as a `.milk` file, with its own pictures beside it.
 - Presets you added, and their pictures, travel inside saved sessions and in **Back up all…** like Shadertoy visuals.

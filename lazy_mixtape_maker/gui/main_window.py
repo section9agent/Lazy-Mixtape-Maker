@@ -253,6 +253,9 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.a_both = act("Export mix + video", self.export_both_files, "Ctrl+Alt+E",
                           "Save the audio and the video in one go (the mix is only rendered once)", "⧉")
         self.a_video = act("Export video", self.export_video, "Ctrl+Shift+E", "Save the mix as a video file, or make a DVD or Blu-ray of it", "▣")
+        self.a_tape = act("Make a real mixtape", self.make_tape, "Ctrl+Shift+T",
+                          "Split the mix over the sides of 60 or 90-minute cassettes, with a J-card and labels to print", "cassette")
+        self.a_tape.setIconText("Real tape")
         self.a_cue = act("Save cue sheet…", self.export_cue)
         self.a_undo = act("Undo", self.state.undo, "Ctrl+Z")
         self.a_redo = act("Redo", self.state.redo, "Ctrl+Shift+Z")
@@ -305,7 +308,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         m = self.menuBar()
         f = m.addMenu("&File")
         for a in (self.a_new, self.a_open, self.a_save, self.a_save_as, None, self.a_add, self.a_add_folder, self.a_add_playlist, self.a_locate,
-                  None, self.a_audio, self.a_video, self.a_both, self.a_cue, None, self.a_quit):
+                  None, self.a_audio, self.a_tape, self.a_video, self.a_both, self.a_cue, None, self.a_quit):
             f.addAction(a) if a else f.addSeparator()
         e = m.addMenu("&Edit")
         for a in (self.a_undo, self.a_redo, None, self.a_info, self.a_lock, self.a_del):
@@ -336,7 +339,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         tb.setIconSize(QSize(34, 34))
         self.addToolBar(tb)
         for a in (self.a_add, self.a_add_folder, self.a_add_playlist, None, self.a_gen, self.a_newmix, None, self.a_play, self.a_stop, None,
-                  self.a_audio, self.a_video, self.a_both, None, self.a_vpreview, self.a_studio, self.a_mashup):
+                  self.a_audio, self.a_tape, self.a_video, self.a_both, None, self.a_vpreview, self.a_studio, self.a_mashup):
             tb.addAction(a) if a else tb.addSeparator()
 
     # ------------------------------------------------------------------- playback
@@ -822,6 +825,32 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
         self.run_task("Exporting audio…", lambda cb, cancel: export_session(session, path, cb, quality=quality), done,
                       tape=CASSETTE, name=session.name)
 
+    def make_tape(self):
+        """The mix on real cassettes: the audio of each side, and what to print."""
+        from .. import project, tape
+        from .tape_dialog import TapeDialog
+        st = self.state
+        if not st.plan.tracks or self._missing_check():
+            return
+        here = project.default_dir(project.EXPORTS)
+        d = TapeDialog(st.plan, st.lib, self._mix_name(), here or str(self.settings.value("last_export_dir", "")), self)
+        if not d.exec():
+            return
+        if here is None:
+            self.settings.setValue("last_export_dir", str(d.folder))
+        t, folder, ext, quality, paths = d.tapes, d.folder, d.ext, d.quality, dict(st.paths)
+        lib = dict(st.lib)
+
+        def done(res):
+            box = QMessageBox(QMessageBox.Icon.Information, APP, f"Your mixtape is ready:\n{res['folder']}", QMessageBox.StandardButton.Close, self)
+            box.setInformativeText(("Record each side's file onto its side of the tape. " if res["audio"] else "") + "Print the card and the labels at 100%"
+                                   " (actual size). Cut at the black marks, fold at the dashed ones.")
+            b = box.addButton("Open the folder", QMessageBox.ButtonRole.AcceptRole)
+            box.exec()
+            if box.clickedButton() is b:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(res["folder"]))
+        self.run_task("Making the mixtape…", lambda cb, cancel: tape.save(t, lib, paths, folder, ext, quality, cb), done, tape=CASSETTE, name=t.name)
+
     def export_cue(self):
         if not self.state.plan.tracks:
             return
@@ -1202,7 +1231,7 @@ class MainWindow(UpdateMixin, TaskMixin, QMainWindow):
     def _update_actions(self):
         st = self.state
         has = bool(st.plan.tracks)
-        for a in (self.a_gen, self.a_play, self.a_audio, self.a_video, self.a_both, self.a_vpreview, self.a_cue, self.a_save_as, self.a_refresh):
+        for a in (self.a_gen, self.a_play, self.a_audio, self.a_tape, self.a_video, self.a_both, self.a_vpreview, self.a_cue, self.a_save_as, self.a_refresh):
             a.setEnabled(has)
         self.a_stop.setEnabled(has)
         self.a_undo.setEnabled(st.can_undo())

@@ -9,9 +9,8 @@ on:
         default: ""
 env:
   # MilkDrop: libprojectM from the first commit with the frame-time and render-to-texture calls the app uses
-  # (release 4.1 lacks them), and the preset and texture packs, all pinned so every build is the same.
+  # (release 4.1 lacks them), and the texture pack, all pinned so every build is the same.
   PROJECTM_COMMIT: 9e26f5b5bf89b015f197a16a61bcb21f4946d985
-  PRESETS_COMMIT: 0180df21f5e0bd39b9060cc5de420ed2f1f9e509
   TEXTURES_COMMIT: 6368812f27bc747b517218fbf89d21d59afce4d9
   # The Jaguar CD's Virtual Light Machine runs in Virtual Jaguar (libretro core, GPL-3), pinned and patched with
   # packaging/jaguar/virtualjaguar-lmm.patch (the music goes in through the Jaguar's I2S input).
@@ -132,17 +131,14 @@ jobs:
           test -n "$f"
           if [ "$RUNNER_OS" = "Windows" ]; then f=$(cygpath -w "$PWD/$f"); else f="$PWD/$f"; fi
           echo "LMM_JAGUAR_LIB=$f" >> "$GITHUB_ENV"
-      - name: MilkDrop presets and textures
+      - name: MilkDrop textures
         shell: bash
         run: |
           set -e
           fetch() { git init -q "$2" && git -C "$2" remote add origin "https://github.com/projectM-visualizer/$1.git" &&
                     git -C "$2" fetch -q --depth 1 origin "$3" && git -C "$2" checkout -q FETCH_HEAD && rm -rf "$2/.git"; }
-          fetch presets-cream-of-the-crop pm-presets "$PRESETS_COMMIT"
           fetch presets-milkdrop-texture-pack pm-textures "$TEXTURES_COMMIT"
           mkdir -p packaging/milkdrop
-          rm -rf "pm-presets/! Transition"      # fade-to-black presets, not visuals in their own right
-          mv pm-presets packaging/milkdrop/presets
           mv pm-textures/textures packaging/milkdrop/textures
           rm -rf pm-textures
           f=$(find packaging/projectm \( -name "projectM-4*.dll" -o -name "libprojectM-4.so.4" -o -name "libprojectM-4*.dylib" \) | head -1)

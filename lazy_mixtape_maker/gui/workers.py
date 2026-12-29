@@ -51,6 +51,7 @@ class ThumbWorker(QThread):
     They're kept on the disk (see thumbs.py): OpenGL is only started when one has to be drawn, and let go again
     after a while. The one asked for last is made first: it's the one being looked at."""
     ready = Signal(str, QImage)
+    missed = Signal(str)                            # this one couldn't be drawn
     unavailable = Signal(str)
     REST = 15.0                                     # seconds without work before the graphics memory is given back
 
@@ -109,7 +110,7 @@ class ThumbWorker(QThread):
                     if self._r is None and isinstance(e, (ShaderError, ImportError)):
                         self.unavailable.emit(str(e))        # (no OpenGL here: nothing more can be drawn)
                         return
-                    continue
+                    self.missed.emit(sh.id)
         finally:
             self._let_go()
 

@@ -6,18 +6,22 @@ everywhere a Shadertoy visual goes (the app's picks, per-song choices, the studi
 
 Where things are found:
   libprojectM      LMM_PROJECTM_LIB, the packaged app's projectm/ folder, packaging/projectm, the system
-  the preset pack  LMM_MILKDROP_PACK, the packaged app's milkdrop/presets.zip, packaging/milkdrop/presets (a folder or a zip)
-  textures         LMM_MILKDROP_TEXTURES, the packaged app's milkdrop/textures, packaging/milkdrop/textures
-  featured set     lazy_mixtape_maker/assets/milkdrop/featured (featured.json + the .milk files + textures/)
+  featured set     lazy_mixtape_maker/assets/milkdrop/featured (featured.json + the .milk files + textures/): the ones that
+                   come with the app. earlier.zip beside it has those that used to (up to 7.9), for mixes that use them.
+  the preset pack  thousands more, on GitHub. index.json.gz lists them; each is downloaded when it's looked at (Online), or all
+                   at once into the app's data folder (get_pack). LMM_MILKDROP_PACK can name a copy (a folder or a zip).
+  textures         LMM_MILKDROP_TEXTURES, the packaged app's milkdrop/textures.zip, packaging/milkdrop/textures
 """
 from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import gzip
 import json
 import os
 import re
 import sys
+import threading
 import zipfile
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -69,32 +73,179 @@ def _zip(path: str, stamp: int) -> zipfile.ZipFile:
     return zipfile.ZipFile(path)
 
 
-class Packed:
-    """A preset inside the packaged app's presets.zip. (As files of their own the ten thousand presets made up half of the
-    app's files, and took most of the time that unzipping, installing and updating it took.) Used like the Path of a file."""
+class InPack:
+    """A preset of the pack that isn't a file of its own. Used like the Path of one."""
+
+    def __init__(self, inner: str):
+        self.inner, p = inner, PurePosixPath(inner)
+        self.name, self.stem, self.suffix, self.parts = p.name, p.stem, p.suffix, p.parts
+
+    def __eq__(self, other):
+        return isinstance(other, InPack) and self.inner == other.inner
+
+    def __hash__(self):
+        return hash(self.inner)
+
+
+class Packed(InPack):
+    """One inside a zip: the downloaded pack is one file rather than ten thousand."""
 
     def __init__(self, archive: Path, inner: str):
-        self.archive, self.inner, self._p = archive, inner, PurePosixPath(inner)
-        self.name, self.stem, self.suffix, self.parts = self._p.name, self._p.stem, self._p.suffix, self._p.parts
+        super().__init__(inner)
+        self.archive = archive
 
     def read_text(self, encoding: str = "utf-8", errors: str = "strict") -> str:
         try:
             data = _zip(str(self.archive), self.archive.stat().st_mtime_ns).read(self.inner)
         except (KeyError, zipfile.BadZipFile) as e:
             raise OSError(f"{self.name} couldn't be read: {e}") from None
-        return data.decode(encoding, errors).replace("\r\n", "\n").replace("\r", "\n")       # (as Path.read_text does)
+        return _clean(data, encoding, errors)
 
     def __str__(self) -> str:
         return f"{self.archive}/{self.inner}"
 
 
+# ------------------------------------------------------------------------ the pack: one by one, or all of it
+def _own() -> Path:
+    from .visuals import data_dir
+    return data_dir() / "milkdrop"
+
+
+@lru_cache(maxsize=1)
+def index() -> dict:
+    """{repo, commit, files}: what there is to download."""
+    try:
+        return json.loads(gzip.decompress((assets_dir() / "index.json.gz").read_bytes()))
+    except (OSError, ValueError):
+        return {"repo": "", "commit": "", "files": []}
+
+
+def _fetch(url: str, timeout: float = 30.0):
+    import urllib.error
+    import urllib.request
+
+    from . import __version__
+    try:
+        return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": f"LazyMixtapeMaker/{__version__}"}), timeout=timeout)
+    except urllib.error.HTTPError as e:
+        raise OSError("GitHub is busy. Try again in a few minutes." if e.code in (403, 429) else f"GitHub answered with error {e.code}.") from None
+    except (OSError, ValueError) as e:
+        raise OSError(f"GitHub can't be reached. Is this computer online? ({getattr(e, 'reason', e)})") from None
+
+
+def _clean(b: bytes, encoding: str, errors: str) -> str:
+    return b.decode(encoding, errors).replace("\r\n", "\n").replace("\r", "\n")                  # (as Path.read_text does)
+
+
+class Online(InPack):
+    """One that's downloaded when it's read, and kept."""
+
+    def _kept(self) -> Path:
+        import hashlib
+        return _own() / "presets" / (hashlib.sha1(f"{index()['commit']}/{self.inner}".encode()).hexdigest()[:24] + ".milk")
+
+    def here(self) -> bool:
+        return self._kept().is_file()
+
+    def read_text(self, encoding: str = "utf-8", errors: str = "strict") -> str:
+        f = self._kept()
+        if not f.is_file():
+            from urllib.parse import quote
+            with _fetch(f"https://raw.githubusercontent.com/{index()['repo']}/{index()['commit']}/{quote(self.inner)}") as r:
+                try:
+                    data = r.read(4 << 20)
+                except Exception as e:  # noqa: BLE001 - cut off half way
+                    raise OSError(f"{self.name} couldn't be downloaded: {e}") from None
+            f.parent.mkdir(parents=True, exist_ok=True)
+            part = f.with_name(f"{f.stem}.{threading.get_ident()}.part")
+            part.write_bytes(data)
+            part.replace(f)
+        return _clean(f.read_bytes(), encoding, errors)
+
+    def __str__(self) -> str:
+        return f"online:{self.inner}"
+
+
+def own_pack() -> Path:
+    """Where the whole pack goes when it's downloaded."""
+    return _own() / "presets.zip"
+
+
+def get_pack(progress=None, cancel=None) -> Path:
+    """Download the whole pack. progress(what, 0..1)"""
+    say, stop = progress or (lambda *_: None), cancel or (lambda: False)
+    ix, out = index(), own_pack()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    raw, part = out.with_name("presets.download"), out.with_name("presets.part")
+    try:
+        with _fetch(f"https://codeload.github.com/{ix['repo']}/zip/{ix['commit']}", 60.0) as r, open(raw, "wb") as f:
+            total, done = int(r.headers.get("Content-Length") or 0) or 40_000_000, 0       # (GitHub doesn't say how big it is)
+            while chunk := r.read(1 << 18):
+                if stop():
+                    raise MilkError("Cancelled")
+                f.write(chunk)
+                done += len(chunk)
+                say(f"Downloading the presets… {done / 1e6:.0f} MB", .8 * min(.99, done / total))
+        with zipfile.ZipFile(raw) as z, zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as to:
+            want = {f"{z.namelist()[0].split('/')[0]}/{n}": n for n in ix["files"]}
+            got = [n for n in z.namelist() if n in want]
+            if len(got) < len(want):
+                raise MilkError("The download isn't complete. Please try again.")
+            for i, n in enumerate(got):
+                if i % 200 == 0:
+                    if stop():
+                        raise MilkError("Cancelled")
+                    say("Packing the presets…", .8 + .2 * i / len(got))
+                to.writestr(want[n], z.read(n))
+        _zip.cache_clear()
+        part.replace(out)
+        return out
+    except zipfile.BadZipFile:
+        raise MilkError("The download isn't complete. Please try again.") from None
+    finally:
+        for f in (raw, part):
+            f.unlink(missing_ok=True)
+
+
+def drop_pack() -> None:
+    """Take the downloaded pack away again (visuals added from it stay: they're kept with your own)."""
+    if _zip.cache_info().currsize:
+        z = own_pack()
+        if z.exists():
+            _zip(str(z), z.stat().st_mtime_ns).close()
+        _zip.cache_clear()
+    own_pack().unlink(missing_ok=True)
+
+
 def pack_dir() -> Path | None:
-    """The full preset pack (Cream of the Crop), when this install has it."""
+    """The full preset pack (Cream of the Crop), when it's on this computer."""
+    env = os.environ.get("LMM_MILKDROP_PACK", "")
+    if not env and own_pack().is_file():
+        return own_pack()
     return _first_dir("LMM_MILKDROP_PACK", "presets")
 
 
+_unpack = threading.Lock()
+
+
 def textures_dir() -> Path | None:
-    return _first_dir("LMM_MILKDROP_TEXTURES", "textures")
+    """The folder with the pictures that presets draw with (projectM wants files, so the packed ones are unpacked once)."""
+    d = _first_dir("LMM_MILKDROP_TEXTURES", "textures")
+    if d is None or d.is_dir():
+        return d
+    out = _own() / f"textures-{d.stat().st_size}"
+    with _unpack:
+        if not out.is_dir():
+            import shutil
+            part = out.with_name(out.name + ".part")
+            shutil.rmtree(part, ignore_errors=True)
+            try:
+                with zipfile.ZipFile(d) as z:
+                    z.extractall(part)
+                part.replace(out)
+            except (OSError, zipfile.BadZipFile):
+                return None
+    return out
 
 
 # ------------------------------------------------------------------------ the library
@@ -197,7 +348,7 @@ def looks_like_preset(text: str) -> bool:
 
 def preset_name(path) -> str:
     """A readable name from a preset's file name ("Author - Title"), without the pack's edit notes."""
-    stem = path.stem if isinstance(path, Packed) else Path(path).stem
+    stem = path.stem if isinstance(path, InPack) else Path(path).stem
     name = re.split(r"\s+---\s+|\s+nz\+", stem)[0].replace("_", " ")
     name = re.sub(r"\s+", " ", name).strip(" -")
     return (name[:57].rstrip(" -,") + "…") if len(name) > 60 else (name or "MilkDrop preset")
@@ -228,7 +379,7 @@ def energy_for(category: str) -> str:
 def category_of(path) -> str:
     """The pack category a preset file is in (its top folder in the pack - presets sit in Category/Author/),
     or for a file from elsewhere, the nearest folder named like a category."""
-    if isinstance(path, Packed):
+    if isinstance(path, InPack):
         return path.parts[0].lstrip("! ").strip() if len(path.parts) > 1 else ""
     p = Path(path).resolve()
     root = pack_dir()
@@ -267,15 +418,27 @@ def featured() -> list[dict]:
     return list(_featured_cached(f.stat().st_mtime if f.exists() else 0.0))
 
 
+@lru_cache(maxsize=1)
+def earlier() -> dict[str, dict]:
+    """The presets that came with the app up to 7.9: {id: {name, category, energy, author, source}}. They aren't in the library
+    any more, but a mix that uses one still can."""
+    try:
+        with zipfile.ZipFile(assets_dir() / "earlier.zip") as z:
+            return {it["id"]: {**it, "source": _clean(z.read(it["file"]), "utf-8", "replace")} for it in json.loads(z.read("earlier.json"))}
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        return {}
+
+
 def browse(query: str = "") -> dict[str, list]:
-    """Category -> preset files of the full pack (or of the featured set when the pack isn't installed),
-    filtered by words in the file name."""
+    """Category -> presets of the full pack: from this computer when it's here, otherwise the ones to download.
+    Filtered by words in the name."""
     words = [w for w in (query or "").lower().split() if w]
     root = pack_dir()
     out: dict[str, list] = {}
     if root is None:
-        for it in featured():
-            out.setdefault(it["category"], []).append(Path(it["path"]))
+        for n in index()["files"]:
+            p = Online(n)
+            out.setdefault(category_of(p), []).append(p)
     elif root.is_file():
         for n in _zip(str(root), root.stat().st_mtime_ns).namelist():
             p = Packed(root, n)

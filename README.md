@@ -54,6 +54,7 @@ Actions tab, or push a `v*` tag).
    * Undo/redo with Ctrl+Z / Ctrl+Shift+Z.
 4. **Save session** (Ctrl+S) writes a `.lmm` file. Reopen it any time. To share: give a friend the `.lmm` file and your songs; they open it, point at their folder if asked (songs are found by content, so renamed or moved files are fine), and get the same mix to play or adjust. Imported Shadertoy visuals travel inside the session.
 5. **Export audio**: WAV (24-bit), MP3 (320 kbps) or FLAC (24-bit, maximum compression). A `.cue` file and a text track list are written next to it with a track break at each song's entry. (*Generate mix → Cue sheet marks* can mark the middle or end of the blend instead.)
+   **Make a real mixtape** splits the mix over the sides of 60 or 90-minute cassettes, with a J-card and labels to print.
 6. **Export video** (MP4, H.264 + AAC): the **Visuals** tab chooses between
    *the app chooses* (calm/medium/intense visuals to suit each song), *random visual for each song*,
    *I choose per song*, or *one visual for the whole video*. Visuals cross-fade exactly like the audio, and
@@ -84,17 +85,17 @@ internet, a webcam or video are replaced with noise. Eight original visuals are 
 ### MilkDrop visuals
 
 MilkDrop presets (`.milk`) are a second kind of visual, drawn by [libprojectM](https://github.com/projectM-visualizer/projectm)
-(LGPL-2.1, loaded as a separate library). A featured set of 60 ships in `lazy_mixtape_maker/assets/milkdrop/featured`.
-The packaged apps also carry the full [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop)
-pack and the [texture pack](https://github.com/projectM-visualizer/presets-milkdrop-texture-pack). Use
-**Shader library → Add MilkDrop…** to browse them or import `.milk` files.
+(LGPL-2.1, loaded as a separate library). Twenty ship in `lazy_mixtape_maker/assets/milkdrop/featured`.
+**Shader library → Add MilkDrop…** shows the thousands of the [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop)
+pack as pictures, downloads them from GitHub as they come into view (or all at once), and imports `.milk` files. The packaged apps carry the
+[texture pack](https://github.com/projectM-visualizer/presets-milkdrop-texture-pack). `tools/make_milk_index.py` remakes the list of presets.
 
 Running from source, MilkDrop needs libprojectM 4.2 from its master branch (the build uses commit `9e26f5b`
 of 20 Nov 2026; it needs `projectm_set_frame_time` and `projectm_opengl_render_frame_fbo`, which release 4.1.8,
 the newest release, doesn't have). Build it with
 `cmake -DBUILD_SHARED_LIBS=ON -DENABLE_PLAYLIST=OFF` and point `LMM_PROJECTM_LIB` at the library file
-(or install it into `packaging/projectm`). `LMM_MILKDROP_PACK` and `LMM_MILKDROP_TEXTURES` (or
-`packaging/milkdrop/presets` and `packaging/milkdrop/textures`) give the browser the full pack. Without
+(or install it into `packaging/projectm`). `LMM_MILKDROP_TEXTURES` (or `packaging/milkdrop/textures`) is where the
+textures are, and `LMM_MILKDROP_PACK` can name a copy of the preset pack. Without
 libprojectM everything else works, and MilkDrop presets are drawn as a built-in visual instead.
 
 ### Jaguar CD VLM visuals

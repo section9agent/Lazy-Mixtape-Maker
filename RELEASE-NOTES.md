@@ -1,16 +1,22 @@
-# Lazy Mixtape Maker 7.9
+# Lazy Mixtape Maker 8.0
 
-Export your mix in the format you want, without hunting for it.
+Put your mix on an actual cassette. Yes, a real one.
 
-## Pick a format
-**Export audio** now asks which format you'd like before it asks where to save. MP3 and FLAC used to hide in the "Save as type" list of the save window; now they're right there, with more beside them:
+## Make a real mixtape
+**Make a real mixtape** (Ctrl+Shift+T) splits your mix over the sides of **60 or 90-minute tapes**:
 
-- **Smaller files:** MP3, M4A (AAC), OGG Vorbis, Opus
-- **Full quality:** WAV, FLAC, Apple Lossless, AIFF
+- Each side gets as many whole songs as fit. Where a side ends there's no transition: the song plays to its end, and the next one starts the next side from its beginning.
+- A longer mix carries on on a second tape, or a third. The sides are A, B, C, D and so on.
+- You get an audio file for each side, in any format the app can make.
+- And something to print: a **J-card** for each tape (name on the spine and cover, track list inside, tape number) and a **label** for each side, all in the app's new look. Print them at 100%, then cut and fold at the marks.
 
-You also choose the quality (an MP3 from 128 to 320 kbps, or 16-bit instead of 24-bit, for example), and it shows about how big the file will be. It remembers what you picked for next time.
+There's a command for it too: `lmm tape`.
 
-**Export mix + video** and the **Mashup Studio** ask the same way. On the command line there's a new `--quality` option.
+## MilkDrop: a picture browser, and a smaller app
+- The app now comes with **20 MilkDrop visuals** instead of 60 plus a pack of 9,800. Mixes that use one of the old ones still work.
+- **Add MilkDrop…** shows the whole pack as **pictures**. They're downloaded as you scroll. Click one to watch it move, double-click to add it.
+- Want them all for offline? **Download them all…** gets the pack in one go (about 32 MB).
+- Each download of the app is about 30 MB smaller.
 
 ## Installing
 - **Windows:** download **Windows-Setup.exe** and run it over the old version, or let the app update itself. No administrator needed. Your settings, visuals and projects stay.

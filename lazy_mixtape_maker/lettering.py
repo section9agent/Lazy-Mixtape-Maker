@@ -74,9 +74,10 @@ def _hangul(c: str) -> bool:
 class Lettering:
     """A size and weight of text. Like a Pillow font, but for every language."""
 
-    def __init__(self, size: int, bold: bool = False):
+    def __init__(self, size: int, bold: bool = False, font=None):
+        """font: a font file to use for the letters it has."""
         self.size, self.bold = max(1, int(size)), bold
-        self.main = _main(bold, self.size)
+        self.main = (_open(str(font), self.size) if font else None) or _main(bold, self.size)
         try:
             self.ascent = self.main.getmetrics()[0]
         except AttributeError:

@@ -782,10 +782,10 @@ def render_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str
 
 
 def save_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str], out_path, sr: int = SR, progress=None,
-             notes: list | None = None, metadata: dict | None = None, quality: str | None = None) -> tuple[Path, float]:
+             notes: list | None = None, metadata: dict | None = None, quality: str | None = None, most: float | None = None) -> tuple[Path, float]:
     """Render the mix straight into an audio file, whatever its length. Returns (file, seconds). quality: see audio_io.Writer.
     The file appears when it's finished: if that's stopped or fails, one that was there before stays as it was.
-    (Should the old file be in use by then, the new one goes beside it as "name (2)" rather than being lost.)"""
+    most: stop after this many seconds, fading out before that. (Should the old file be in use by then, the new one goes beside it as "name (2)" rather than being lost.)"""
     out_path = Path(out_path)
     if out_path.exists():
         with open(out_path, "r+b"):                # (in use by a player, say: better to know now than at the end)
@@ -795,8 +795,15 @@ def save_mix(plan: MixPlan, lib: dict[str, SongAnalysis], paths: dict[str, str],
     part = out_path.with_name(f"{out_path.stem}.part{out_path.suffix}")
     w = audio_io.Writer(part, sr, 2, frames, metadata, quality)
     try:
+        last, fade = int(most * sr) if most else None, 8 * sr
         for x in mix_blocks(plan, lib, paths, sr, progress, notes):
-            w.write(x)
+            if last is not None and w.frames + x.shape[1] > last - fade and frames > last + fxmod.TAIL_SECONDS * sr:
+                x = x[:, :max(0, last - w.frames)]
+                x = x * np.clip((last - w.frames - np.arange(x.shape[1], dtype=np.float32)) / fade, 0, 1)
+            if x.shape[1]:
+                w.write(x)
+            if last is not None and w.frames >= last:
+                break
         w.close()
     except BaseException:
         w.discard()

@@ -39,7 +39,7 @@ CREDITS = [
      "https://github.com/yt-dlp/yt-dlp"),
     ("Deno", "the JavaScript engine yt-dlp needs (fetched with it)", "MIT", "https://github.com/denoland/deno"),
     ("projectM (libprojectM)", "draws the MilkDrop visuals", "LGPL-2.1", "https://github.com/projectM-visualizer/projectm"),
-    ("Cream of the Crop presets", "the MilkDrop preset pack (9,795 presets), compiled and sorted by Jason Fletcher "
+    ("Cream of the Crop presets", "the MilkDrop preset pack (20 come with the app, thousands more to download), compiled and sorted by Jason Fletcher "
                                   "(ISOSCELES); each preset belongs to its author, named in its file name",
      "freely shared by their authors", "https://github.com/projectM-visualizer/presets-cream-of-the-crop"),
     ("MilkDrop texture pack", "the pictures MilkDrop presets draw with", "freely shared",

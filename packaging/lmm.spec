@@ -26,27 +26,25 @@ if sys.platform == "darwin":            # the Finder looks for file icons in the
 # A separate Python with the stem engine (normal download) runs this file, so it must exist as a real file.
 datas += [(str(ROOT / "lazy_mixtape_maker" / "stems_worker.py"), "lazy_mixtape_maker")]
 
-# MilkDrop: libprojectM (built by build.yml into packaging/projectm) and the full preset and texture packs.
+# MilkDrop: libprojectM (built by build.yml into packaging/projectm) and the pictures presets draw with. (The presets themselves
+# are downloaded by the app: milkdrop.py.)
 _pm = ROOT / "packaging" / "projectm"
 _pm_files = sorted({p for pat in ("projectM-4*.dll", "libprojectM-4*.dylib", "libprojectM-4.so*")
                     for sub in ("", "lib", "lib64", "bin") if (_pm / sub).is_dir() for p in (_pm / sub).glob(pat)})
 if os.environ.get("LMM_REQUIRE_MILKDROP") and not _pm_files:
     raise SystemExit("packaging/projectm has no libprojectM - build it first (see build.yml)")
 binaries += [(str(p), "projectm") for p in _pm_files]
-for _sub in ("presets", "textures"):
-    _d = ROOT / "packaging" / "milkdrop" / _sub
-    if _d.is_dir() and _sub == "presets":     # one file instead of ten thousand (see milkdrop.Packed)
-        import zipfile
-        _zip = ROOT / "build" / "presets.zip"
-        _zip.parent.mkdir(exist_ok=True)
-        with zipfile.ZipFile(_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as _z:
-            for _f in sorted(p for p in _d.rglob("*") if p.is_file()):
-                _z.write(_f, _f.relative_to(_d).as_posix())
-        datas += [(str(_zip), "milkdrop")]
-    elif _d.is_dir():
-        datas += [(str(_d), f"milkdrop/{_sub}")]
-    elif os.environ.get("LMM_REQUIRE_MILKDROP"):
-        raise SystemExit(f"packaging/milkdrop/{_sub} is missing - fetch it first (see build.yml)")
+_d = ROOT / "packaging" / "milkdrop" / "textures"
+if _d.is_dir():                                # one file (unpacked into the app's data folder when it's first needed)
+    import zipfile
+    _zip = ROOT / "build" / "textures.zip"
+    _zip.parent.mkdir(exist_ok=True)
+    with zipfile.ZipFile(_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as _z:
+        for _f in sorted(p for p in _d.rglob("*") if p.is_file()):
+            _z.write(_f, _f.relative_to(_d).as_posix())
+    datas += [(str(_zip), "milkdrop")]
+elif os.environ.get("LMM_REQUIRE_MILKDROP"):
+    raise SystemExit("packaging/milkdrop/textures is missing - fetch it first (see build.yml)")
 
 # The Jaguar CD's Virtual Light Machine: the Virtual Jaguar libretro core (built by build.yml into packaging/jaguar).
 _vj = sorted((ROOT / "packaging" / "jaguar").glob("virtualjaguar_libretro.*"))

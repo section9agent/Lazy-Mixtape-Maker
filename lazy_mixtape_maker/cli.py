@@ -137,6 +137,24 @@ def cmd_render(args):
         print("Note:", note)
 
 
+def cmd_tape(args):
+    from . import formats, tape
+    s = load_session(args.session, args.library or [])
+    ext = None
+    if args.format.lower() != "none":
+        _missing(s)
+        ext = "." + args.format.lower().lstrip(".")
+        formats.find("x" + ext, args.quality)
+    t = tape.split(s.plan, s.library, args.minutes, args.name or s.name)
+    res = tape.save(t, s.library, s.paths, args.output, ext, args.quality, _progress())
+    _done()
+    for side in t.sides:
+        print(f"Side {side.letter}: {side.time}, {len(side.songs)} songs" + ("  (longer than the side: faded out at the end)" if side.too_long else ""))
+    print("Mixtape written:", res["folder"])
+    for note in res["notes"]:
+        print("Note:", note)
+
+
 def cmd_video(args):
     from .video import estimate_video, render_video, restore_from_session, worth_checking
     from .visuals import ShaderLibrary
@@ -421,6 +439,16 @@ def build_parser():
     r.add_argument("--quality", help=QUALITY_HELP)
     r.add_argument("--library", action="append", help="folder containing your copy of the songs (repeatable)")
     r.set_defaults(fn=cmd_render)
+
+    tp = sub.add_parser("tape", help="split a saved session over the sides of real cassettes, with a J-card and labels to print")
+    tp.add_argument("session")
+    tp.add_argument("-o", "--output", required=True, help="folder to make the mixtape's folder in")
+    tp.add_argument("--minutes", type=int, choices=[60, 90], default=90, help="length of the tape, both sides together (default 90)")
+    tp.add_argument("--format", default="wav", help="wav (default), flac, aiff, mp3, m4a, ogg or opus; none: only the card and labels")
+    tp.add_argument("--quality", help=QUALITY_HELP)
+    tp.add_argument("--name", help="the name on the card (default: the session's)")
+    tp.add_argument("--library", action="append")
+    tp.set_defaults(fn=cmd_tape)
 
     v = sub.add_parser("video", help="render an mp4 with Shadertoy-style visuals for a saved session")
     v.add_argument("session")

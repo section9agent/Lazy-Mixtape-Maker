@@ -1,11 +1,16 @@
 """MilkDrop presets: recognising and importing them, choosing between Shadertoy and MilkDrop, and drawing them
 with libprojectM (the drawing tests skip themselves when this computer has no libprojectM or no OpenGL)."""
+import io
 import os
 import sys
+import time
+import zipfile
 from pathlib import Path
+from urllib.parse import unquote
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("LMM_AUDIO_BACKEND", "null")
@@ -167,7 +172,7 @@ def test_featured_index_is_well_formed():
     if not (milkdrop.featured_dir() / "featured.json").exists():
         pytest.skip("no featured set in this checkout")
     items = milkdrop.featured()
-    assert len(items) >= 20
+    assert len(items) == 20
     ids = [it["id"] for it in items]
     assert len(ids) == len(set(ids)) and all(i.startswith("milk:") for i in ids)
     tex = milkdrop.featured_dir() / "textures"
@@ -334,16 +339,117 @@ def test_milk_browser_lists_and_adds(app, lib, tmp_path, monkeypatch, zipped):
     b = MilkBrowser(lib)
     b.show()
     _spin(app, 3)
-    assert b.items.count() == 3
+    assert b.model.rowCount() == 3
     b.search.setText("gamma")
     b.refill()
-    assert b.items.count() == 1
-    b.items.setCurrentRow(0)
+    assert b.model.rowCount() == 1
+    b.items.setCurrentIndex(b.model.index(0))
     b.add_selected()
     assert len(b.added) == 1 and b.added[0].is_milk and b.added[0].energy == "high"
     assert b.added[0].category == "Supernova" and b.added[0].name == "Gamma - boom" and b.added[0].source == PRESET.replace("0.020000", "12")
     assert lib.get(b.added[0].id) is not None
     b.done(0)
+
+
+class _Answer(io.BytesIO):
+    headers: dict = {}
+
+
+@pytest.fixture
+def github(tmp_path, monkeypatch):
+    """GitHub, played by this computer. -> {"asked": [addresses], "down": is it unreachable?}"""
+    import json
+    monkeypatch.delenv("LMM_MILKDROP_PACK", raising=False)
+    monkeypatch.setenv("LMM_DATA_DIR", str(tmp_path / "data"))
+    names = ["Dancer/Ann/Ann - one & two #3.milk", "Fractal/Bob/Bob - ƒunny.milk", "Fractal/Bob/Bob - old.milk"]
+    ix = {"repo": "a/b", "commit": "c0ffee", "files": names}
+    monkeypatch.setattr(milkdrop, "index", lambda: ix)
+    state = {"asked": [], "down": False}
+
+    def fetch(url, timeout=0):
+        state["asked"].append(url)
+        if state["down"]:
+            raise OSError("GitHub can't be reached.")
+        if "codeload" in url:
+            z = io.BytesIO()
+            with zipfile.ZipFile(z, "w") as f:
+                f.writestr("b-c0ffee/", "")
+                for n in names + ["! Transition/no.milk", "README.md"]:
+                    f.writestr("b-c0ffee/" + n, PRESET + "// " + n)
+            return _Answer(z.getvalue())
+        return _Answer((PRESET + "// " + unquote(url.split("c0ffee/")[1])).encode())
+    monkeypatch.setattr(milkdrop, "_fetch", fetch)
+    milkdrop._zip.cache_clear()
+    yield state
+    milkdrop._zip.cache_clear()
+
+
+def test_presets_are_downloaded_once(github):
+    all_ = milkdrop.browse()
+    assert {c: len(v) for c, v in all_.items()} == {"Dancer": 1, "Fractal": 2}
+    p = all_["Dancer"][0]
+    assert not p.here() and p.read_text().endswith("Ann - one & two #3.milk") and p.here()
+    assert github["asked"] == ["https://raw.githubusercontent.com/a/b/c0ffee/Dancer/Ann/Ann%20-%20one%20%26%20two%20%233.milk"]
+    github["down"] = True
+    assert p.read_text() and len(github["asked"]) == 1
+    with pytest.raises(OSError, match="reached"):
+        all_["Fractal"][0].read_text()
+
+
+def test_the_whole_pack_can_be_downloaded_and_removed(github):
+    online = {p: p.read_text() for ps in milkdrop.browse().values() for p in ps}
+    said = []
+    z = milkdrop.get_pack(lambda m, f: said.append(f))
+    assert milkdrop.pack_dir() == z == milkdrop.own_pack() and said == sorted(said)
+    here = [p for ps in milkdrop.browse().values() for p in ps]
+    assert all(isinstance(p, milkdrop.Packed) for p in here) and {p: p.read_text() for p in here} == online
+    milkdrop.drop_pack()
+    assert milkdrop.pack_dir() is None and not list(z.parent.glob("presets.*"))
+    with pytest.raises(milkdrop.MilkError, match="Cancelled"):
+        milkdrop.get_pack(None, lambda: True)
+    assert not list(z.parent.glob("presets.*"))
+
+
+def test_browser_with_and_without_internet(app, lib, github, monkeypatch):
+    monkeypatch.setattr(milkdrop, "available", lambda: False)       # (no pictures, only downloading)
+    from lazy_mixtape_maker.gui.milk_browser import MilkBrowser
+    b = MilkBrowser(lib)
+    b.show()
+    b.search.setText("one")
+    b.refill()
+    b.items.setCurrentIndex(b.model.index(0))
+    b.add_selected()
+    for _ in range(100):
+        _spin(app, 1)
+        if b.added:
+            break
+        time.sleep(.02)
+    assert [s.name for s in b.added] == ["Ann - one & two #3"] and b.model.index(0).data(Qt.ItemDataRole.UserRole + 1)
+    github["down"] = True
+    b.search.setText("old")
+    b.refill()
+    b.items.setCurrentIndex(b.model.index(0))
+    b.add_selected()
+    for _ in range(100):
+        _spin(app, 1)
+        if "reached" in b.status.text():
+            break
+        time.sleep(.02)
+    assert "reached" in b.status.text() and len(b.added) == 1 and not b._to_add
+    b.done(0)
+
+
+def test_presets_that_used_to_come_with_the_app_still_play(lib):
+    old = milkdrop.earlier()
+    assert len(old) == 40 and not set(old) & {it["id"] for it in milkdrop.featured()}
+    for i in old:
+        sh = lib.get(i)
+        assert sh.is_milk and milkdrop.looks_like_preset(sh.source) and i not in {s.id for s in lib.all()}
+
+
+def test_the_real_index():
+    ix = milkdrop.index()
+    assert len(ix["files"]) > 9000 and len(ix["commit"]) == 40 and all(n.endswith(".milk") for n in ix["files"])
 
 
 def test_import_milk_files_dialog(app, lib, tmp_path, monkeypatch):

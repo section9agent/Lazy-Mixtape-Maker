@@ -105,12 +105,16 @@ def main(app: str) -> int:
             ok = False
             print(said[-3000:])
     if ok:
-        pack = [p for p in Path(app).resolve().parent.parent.rglob("milkdrop/presets.zip")]
-        os.environ["LMM_MILKDROP_PACK"] = str(pack[0]) if pack else ""
+        package = Path(app).resolve().parent.parent
+        parts = {n: len({p.name for p in package.rglob(f"milkdrop/{n}")}) for n in ("index.json.gz", "earlier.zip", "textures.zip", "featured/*/*.milk")}
         from lazy_mixtape_maker import milkdrop
         found = [p for ps in milkdrop.browse().values() for p in ps]
-        ok = len(found) > 9000 and milkdrop.looks_like_preset(found[4321].read_text(errors="replace"))
-        print("MilkDrop presets:", len(found), "" if ok else "- the pack is missing or broken")
+        ok = len(found) > 9000 and list(parts.values()) == [1, 1, 1, 20]
+        print("MilkDrop:", parts, len(found), "to download", "" if ok else "- something was left out")
+        try:
+            print("one downloaded:", milkdrop.looks_like_preset(found[4321].read_text(errors="replace")))
+        except OSError as e:
+            print("one couldn't be downloaded:", e)               # (GitHub's fault, or this computer's: not the package's)
     if ok:
         ok = disc(app, work, env)
     print("SMOKE TEST", "PASSED" if ok else "FAILED")

@@ -16,7 +16,7 @@ from .visuals import Shader, data_dir
 SIZE = (256, 144)
 AT = 4.0                       # seconds into the visual
 VERSION = 1                    # goes up when visuals start being drawn differently
-KEEP = 2000                    # pictures (about 10 KB each)
+KEEP = 4000                    # pictures (about 10 KB each)
 
 
 def folder() -> Path:

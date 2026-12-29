@@ -1,8 +1,8 @@
 """Make every icon, logo and picture of the app from the drawings in artwork/:  python tools/make_art.py [preview.png]
 
 Needs cairosvg and Pillow. Writes the app's icon (packaging/icon.ico, icon.icns, assets/icon.png, icon_256.png), its logo, the
-icons of its file types and of project folders (assets/icons), the parts of the render window (assets/render), and the
-pictures of the Windows installer. Small sizes have drawings of their own (*-small.svg), so they stay readable in a list."""
+icons of its file types and of project folders (assets/icons), the parts of the render window (assets/render), the card and label
+for real tapes (assets/tape), and the pictures of the Windows installer. Small sizes have drawings of their own (*-small.svg), so they stay readable in a list."""
 import io
 import struct
 import sys
@@ -84,6 +84,9 @@ def main():
         unit = draw(f"render/{f.stem}", 1000)
         w = float(f.read_text(encoding="utf-8").split('width="')[1].split('"')[0])
         unit.resize((round(w * 2.4), round(w * 2.4 * unit.height / unit.width)), Image.Resampling.LANCZOS).save(ASSETS / "render" / f"{f.stem}.png", optimize=True)
+    (ASSETS / "tape").mkdir(exist_ok=True)
+    for n in ("jcard", "label"):                                  # (at the size they're printed: 300 dots to the inch)
+        draw(f"tape-{n}", {"jcard": 2022, "label": 1110}[n]).convert("RGB").save(ASSETS / "tape" / f"{n}.png", optimize=True)
     draw("installer-side", 164 * 4).convert("RGB").save(PACK / "installer" / "side.png", optimize=True)
     app[256].save(PACK / "installer" / "top.png", optimize=True)
     if len(sys.argv) > 1:

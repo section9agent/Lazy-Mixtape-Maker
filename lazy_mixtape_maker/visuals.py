@@ -16,6 +16,7 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import shutil
@@ -719,7 +720,7 @@ class ShaderLibrary:
 
     def get(self, sid: str) -> Shader | None:
         if sid and sid.startswith("milk:"):
-            return milk_builtins().get(sid)
+            return milk_builtins().get(sid) or milk_earlier().get(sid)
         if sid and sid.startswith("vlm:"):
             return vlm_builtins().get(sid)
         return BUILTIN.get(sid) or self._user.get(sid)
@@ -927,7 +928,7 @@ class ShaderLibrary:
     def add_milk(self, path_or_text, name: str = "", energy: str | None = None) -> Shader:
         """A MilkDrop preset, from a .milk file (the pictures it uses that sit beside it come too) or its text."""
         p = None
-        if isinstance(path_or_text, milkdrop.Packed):
+        if isinstance(path_or_text, milkdrop.InPack):
             p = path_or_text
             text = p.read_text(encoding="utf-8", errors="replace")
         elif isinstance(path_or_text, Path) or (isinstance(path_or_text, str) and "\n" not in path_or_text
@@ -1441,6 +1442,13 @@ def milk_builtins() -> dict[str, Shader]:
                                    category=it.get("category", ""), added="0")
         _MILK_CACHE.update(key=key, shaders=out)
     return _MILK_CACHE["shaders"]
+
+
+@lru_cache(maxsize=1)
+def milk_earlier() -> dict[str, Shader]:
+    """The ones that used to come with it, for mixes that use them."""
+    return {i: Shader(id=i, name=it["name"], source=it["source"], author=it.get("author", ""), origin="builtin", energy=it.get("energy", "mid"),
+                      kind="milkdrop", category=it.get("category", ""), added="0") for i, it in milkdrop.earlier().items()}
 
 
 # -------------------------------------------------------------------- the Jaguar CD's Virtual Light Machine

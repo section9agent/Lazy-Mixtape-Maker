@@ -1,5 +1,5 @@
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QApplication
 
 
@@ -10,11 +10,19 @@ def glyph_icon(ch: str, size: int = 34, color: str = "#e6e9ef") -> QIcon:
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-    f = QFont()
-    f.setPixelSize(int(size * 0.78))
-    p.setFont(f)
-    p.setPen(QColor(color))
-    p.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, ch)
+    if ch == "cassette":                                      # (no font has one that looks right)
+        p.scale(size / 34, size / 34)
+        p.setPen(QPen(QColor(color), 2))
+        p.drawRoundedRect(QRectF(3, 7, 28, 20), 3, 3)
+        p.drawEllipse(QRectF(8, 12, 6, 6))
+        p.drawEllipse(QRectF(20, 12, 6, 6))
+        p.drawPolyline([QPointF(9, 27), QPointF(11, 22.5), QPointF(23, 22.5), QPointF(25, 27)])
+    else:
+        f = QFont()
+        f.setPixelSize(int(size * 0.78))
+        p.setFont(f)
+        p.setPen(QColor(color))
+        p.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, ch)
     p.end()
     dim = QPixmap(pm)
     q = QPainter(dim)
