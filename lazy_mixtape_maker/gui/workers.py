@@ -43,6 +43,8 @@ class Worker(QThread):
         except Cancelled:
             self.cancelled.emit()
         except Exception as e:  # noqa: BLE001 - shown to the user
+            if self._cancel:                                # (stopped half way: not something that went wrong)
+                return self.cancelled.emit()
             self.failed.emit(f"{e}\n\n{traceback.format_exc(limit=3)}" if not str(e) else str(e))
 
 

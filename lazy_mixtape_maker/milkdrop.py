@@ -68,23 +68,36 @@ def _first_dir(env: str, sub: str) -> Path | None:
     return None
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=6)
 def _zip(path: str, stamp: int) -> zipfile.ZipFile:
     return zipfile.ZipFile(path)
 
 
+def let_go(z: Path) -> None:
+    """Close a zip that presets were read from, so it can be replaced or deleted (Windows insists)."""
+    if _zip.cache_info().currsize:
+        if z.exists():
+            _zip(str(z), z.stat().st_mtime_ns).close()
+        _zip.cache_clear()
+
+
 class InPack:
     """A preset of the pack that isn't a file of its own. Used like the Path of one."""
+    src = ""                       # the repository it's from ("": the pack; see milk_repos.py)
 
     def __init__(self, inner: str):
         self.inner, p = inner, PurePosixPath(inner)
         self.name, self.stem, self.suffix, self.parts = p.name, p.stem, p.suffix, p.parts
 
     def __eq__(self, other):
-        return isinstance(other, InPack) and self.inner == other.inner
+        return isinstance(other, InPack) and (self.src, self.inner) == (other.src, other.inner)
 
     def __hash__(self):
-        return hash(self.inner)
+        return hash((self.src, self.inner))
+
+    def pictures(self, text: str) -> dict[str, Path]:
+        """Pictures it draws with that come along with it: {name: file}."""
+        return {}
 
 
 class Packed(InPack):
@@ -94,12 +107,14 @@ class Packed(InPack):
         super().__init__(inner)
         self.archive = archive
 
-    def read_text(self, encoding: str = "utf-8", errors: str = "strict") -> str:
+    def read_bytes(self) -> bytes:
         try:
-            data = _zip(str(self.archive), self.archive.stat().st_mtime_ns).read(self.inner)
-        except (KeyError, zipfile.BadZipFile) as e:
+            return _zip(str(self.archive), self.archive.stat().st_mtime_ns).read(self.inner)
+        except (KeyError, ValueError, zipfile.BadZipFile) as e:
             raise OSError(f"{self.name} couldn't be read: {e}") from None
-        return _clean(data, encoding, errors)
+
+    def read_text(self, encoding: str = "utf-8", errors: str = "strict") -> str:
+        return _clean(self.read_bytes(), encoding, errors)
 
     def __str__(self) -> str:
         return f"{self.archive}/{self.inner}"
@@ -147,15 +162,18 @@ class Online(InPack):
     def here(self) -> bool:
         return self._kept().is_file()
 
+    def _get(self) -> bytes:
+        from urllib.parse import quote
+        with _fetch(f"https://raw.githubusercontent.com/{index()['repo']}/{index()['commit']}/{quote(self.inner)}") as r:
+            try:
+                return r.read(4 << 20)
+            except Exception as e:  # noqa: BLE001 - cut off half way
+                raise OSError(f"{self.name} couldn't be downloaded: {e}") from None
+
     def read_text(self, encoding: str = "utf-8", errors: str = "strict") -> str:
         f = self._kept()
         if not f.is_file():
-            from urllib.parse import quote
-            with _fetch(f"https://raw.githubusercontent.com/{index()['repo']}/{index()['commit']}/{quote(self.inner)}") as r:
-                try:
-                    data = r.read(4 << 20)
-                except Exception as e:  # noqa: BLE001 - cut off half way
-                    raise OSError(f"{self.name} couldn't be downloaded: {e}") from None
+            data = self._get()
             f.parent.mkdir(parents=True, exist_ok=True)
             part = f.with_name(f"{f.stem}.{threading.get_ident()}.part")
             part.write_bytes(data)
@@ -209,11 +227,7 @@ def get_pack(progress=None, cancel=None) -> Path:
 
 def drop_pack() -> None:
     """Take the downloaded pack away again (visuals added from it stay: they're kept with your own)."""
-    if _zip.cache_info().currsize:
-        z = own_pack()
-        if z.exists():
-            _zip(str(z), z.stat().st_mtime_ns).close()
-        _zip.cache_clear()
+    let_go(own_pack())
     own_pack().unlink(missing_ok=True)
 
 
@@ -546,10 +560,12 @@ class MilkRenderer:
         own = folder_of(sh.id)
         if own:
             out.append(str(own))
+        if sh.id.startswith("browse:repo:"):                  # (looked at in the browser, from a repository of the user's)
+            out.append(str(_own() / "repos" / sh.id.split(":")[2] / "textures"))
         for d in (featured_dir() / "textures", textures_dir()):
-            if d is not None and Path(d).is_dir():
+            if d is not None:
                 out.append(str(d))
-        return out
+        return [d for d in out if Path(d).is_dir()]
 
     def _get(self, sh) -> MilkInstance:
         key = f"{sh.id}:{hash(sh.source)}"

@@ -948,6 +948,8 @@ class ShaderLibrary:
             files = [f for f in p.parent.iterdir() if f.is_file() and f.suffix.lower() in milkdrop.TEX_EXT
                      and f.stem.lower() in want] if want else []
             self._attach_files(sh, {f.name: f.read_bytes() for f in files})
+        elif p is not None:
+            self._attach_files(sh, {n: f.read_bytes() for n, f in p.pictures(text).items()})
         return sh
 
     def milk_files(self, sh: Shader) -> dict[str, Path]:

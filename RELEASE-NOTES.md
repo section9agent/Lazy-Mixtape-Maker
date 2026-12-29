@@ -1,6 +1,12 @@
-# Lazy Mixtape Maker 8.2
+# Lazy Mixtape Maker 8.3
 
-Pictures in the menus, nudging with the arrow keys, and a newer engine for the MilkDrop visuals.
+Your own MilkDrop repositories, pictures in the menus, nudging with the arrow keys, and a newer engine for the MilkDrop visuals.
+
+## Add repository
+- **The MilkDrop browser can show presets from other places.** Press **Add repository…** and paste a link: a GitHub or GitLab project, an archive.org item, a web page or folder with `.milk` or `.zip` files, or a link straight to a zip. A zip on your computer works too.
+- **You see them before you pick.** Every preset gets a picture and a moving preview, and only the ones you choose go into your visuals.
+- Repositories are remembered. You can check one for new presets, or remove it.
+- `.milk2` and `.milk3` presets (MilkDrop 3) can't be drawn, so they're left out.
 
 ## Pictures in the menus
 - **Effects, song transitions and video transitions now show what they do.** Every choice has a small picture and a line of plain words. Point at one and its picture moves.
@@ -18,6 +24,7 @@ Pictures in the menus, nudging with the arrow keys, and a newer engine for the M
 - **Faster.** Drawing the same 820 presets took about a quarter less time.
 - Some presets look different from before, because parts of them that used to be skipped now work. If a visual in one of your mixes changed and you liked the old look better, pick another one for that song.
 - The built-in visuals look the way they did.
+- Fixed: in the MilkDrop browser, a message could disappear right after a search.
 
 ## Installing
 - **Windows:** download **Windows-Setup.exe** and run it over the old version, or let the app update itself. No administrator needed. Your settings, visuals and projects stay.

@@ -1,18 +1,21 @@
 """MilkDrop browser: thousands of presets as pictures. They're downloaded and drawn as they come into view; click one to watch it
-move, and add the ones you like to your visuals. Or import .milk files from this computer."""
+move, and add the ones you like to your visuals. Other places with presets can be added too (repositories, see milk_repos.py).
+Or import .milk files from this computer."""
 from __future__ import annotations
 
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, QRect, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget,
-                               QListWidgetItem, QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QVBoxLayout)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+                               QListView, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QStyle, QStyledItemDelegate,
+                               QVBoxLayout, QWidget)
 
-from .. import milkdrop
+from .. import milk_repos, milkdrop
 from ..video import AudioTexture
 from ..visuals import Shader, ShaderError, ShaderLibrary
 from .fit import FitImage
@@ -65,6 +68,8 @@ class Texts(QObject):
             return
         try:
             text, why = p.read_text(encoding="utf-8", errors="replace"), ""
+            if isinstance(p, milkdrop.InPack):
+                p.pictures(text)                           # (its own pictures have to be there before it's drawn)
         except Exception as e:  # noqa: BLE001
             text, why = "", str(e) or type(e).__name__
         if not self.closed:
@@ -138,6 +143,98 @@ class Card(QStyledItemDelegate):
         p.drawText(under, Qt.AlignmentFlag.AlignVCenter, QFontMetrics(o.font).elidedText(i.data(), Qt.TextElideMode.ElideRight, r.width()))
 
 
+class AddRepository(QDialog):
+    """Asks for a link."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Add repository")
+        self.setMinimumWidth(560)
+        lay = QVBoxLayout(self)
+        say = QLabel("Paste a link to a place with MilkDrop presets (.milk files, or .zip files of them):")
+        say.setWordWrap(True)
+        lay.addWidget(say)
+        self.link = QLineEdit()
+        self.link.setPlaceholderText("https://…")
+        self.link.setClearButtonEnabled(True)
+        lay.addWidget(self.link)
+        note = QLabel("This can be a GitHub or GitLab project, an archive.org item, a web page or folder that links to the files, "
+                      "or a link straight to a .zip. Nothing goes into your visuals until you pick it.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#8b93a1")
+        lay.addWidget(note)
+        row = QHBoxLayout()
+        self.b_zip = QPushButton("Zip on this computer…")
+        self.b_zip.setAutoDefault(False)
+        self.b_zip.clicked.connect(self._zip)
+        row.addWidget(self.b_zip)
+        row.addStretch(1)
+        self.box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.b_ok = self.box.button(QDialogButtonBox.StandardButton.Ok)
+        self.b_ok.setText("Add")
+        self.b_ok.setEnabled(False)
+        self.box.accepted.connect(self.accept)
+        self.box.rejected.connect(self.reject)
+        self.link.textChanged.connect(lambda t: self.b_ok.setEnabled(bool(t.strip())))
+        row.addWidget(self.box)
+        lay.addLayout(row)
+
+    def _zip(self):
+        p, _ = QFileDialog.getOpenFileName(self, "A zip of MilkDrop presets", str(QSettings().value("last_milk_dir", "")), "Zip files (*.zip)")
+        if p:
+            QSettings().setValue("last_milk_dir", str(Path(p).parent))
+            self.link.setText(p)
+            self.accept()
+
+
+class PickZips(QDialog):
+    """A page with several zip files: which ones?"""
+
+    def __init__(self, found, parent=None):
+        super().__init__(parent)
+        self.found = found
+        self.setWindowTitle("Add repository")
+        self.resize(560, 420)
+        lay = QVBoxLayout(self)
+        n = len(found.files)
+        say = QLabel(f"<b>{len(found.zips)} zip files</b> are there" + (f", and {n:,} presets on their own" if n else "")
+                     + ". Which zips should be downloaded? You choose the presets afterwards.")
+        say.setWordWrap(True)
+        lay.addWidget(say)
+        inside = QWidget()
+        col = QVBoxLayout(inside)
+        self.ticks = [QCheckBox(name.replace("&", "&&")) for name, _u in found.zips]
+        for c in self.ticks:
+            c.toggled.connect(lambda _: self._able())
+            col.addWidget(c)
+        col.addStretch(1)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setWidget(inside)
+        lay.addWidget(area, 1)
+        row = QHBoxLayout()
+        for text, on in (("Tick all", True), ("Tick none", False)):
+            b = QPushButton(text)
+            b.setAutoDefault(False)
+            b.clicked.connect(lambda _=False, on=on: [c.setChecked(on) for c in self.ticks])
+            row.addWidget(b)
+        row.addStretch(1)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.b_ok = box.button(QDialogButtonBox.StandardButton.Ok)
+        self.b_ok.setText("Continue")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        row.addWidget(box)
+        lay.addLayout(row)
+        self._able()
+
+    def _able(self):
+        self.b_ok.setEnabled(bool(self.found.files or self.chosen()))
+
+    def chosen(self) -> list:
+        return [z for z, c in zip(self.found.zips, self.ticks) if c.isChecked()]
+
+
 class MilkBrowser(TaskMixin, QDialog):
     def __init__(self, shaders: ShaderLibrary, parent=None):
         super().__init__(parent)
@@ -159,6 +256,25 @@ class MilkBrowser(TaskMixin, QDialog):
         lay = QVBoxLayout(self)
         self.head = QLabel()
         self.head.setWordWrap(True)
+        self.head.setOpenExternalLinks(True)
+        top = QHBoxLayout()
+        self.source = QComboBox()
+        self.source.setToolTip("Where the presets come from")
+        self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.source.setMinimumContentsLength(28)
+        self.b_repo = QPushButton("Add repository…")
+        self.b_repo.setToolTip("Look through presets from another place: a link to a site or a zip.")
+        self.b_again = QPushButton("Check for changes")
+        self.b_again.setToolTip("Look at this repository's link again, for presets that are new.")
+        self.b_drop = QPushButton("Remove repository")
+        self.b_drop.setToolTip("Takes it out of this list. What you've added to your visuals stays.")
+        for b in (self.b_repo, self.b_again, self.b_drop):
+            b.setAutoDefault(False)
+        top.addWidget(self.source, 1)
+        top.addWidget(self.b_repo)
+        top.addWidget(self.b_again)
+        top.addWidget(self.b_drop)
+        lay.addLayout(top)
         lay.addWidget(self.head)
         if not milkdrop.available():
             note = QLabel("MilkDrop isn't available on this computer, so presets can't be shown or drawn (they'd be "
@@ -202,7 +318,7 @@ class MilkBrowser(TaskMixin, QDialog):
         lay.addLayout(body, 1)
         row = QHBoxLayout()
         self.b_add = QPushButton("Add to my visuals")
-        self.b_add.setToolTip("Add the selected presets (Ctrl/Shift-click to pick several).")
+        self.b_add.setToolTip("Add the selected presets (Ctrl/Shift-click to pick several, Ctrl+A for all that are shown).")
         self.b_import = QPushButton("Import .milk files…")
         self.b_pack = QPushButton()
         self.b_close = QPushButton("Close")
@@ -228,9 +344,13 @@ class MilkBrowser(TaskMixin, QDialog):
         self.b_import.clicked.connect(self.import_files)
         self.b_pack.clicked.connect(self.whole_pack)
         self.b_close.clicked.connect(self.reject)
+        self.b_repo.clicked.connect(self.add_repo)
+        self.b_again.clicked.connect(self.check_repo)
+        self.b_drop.clicked.connect(self.drop_repo)
+        self.source.currentIndexChanged.connect(lambda _: self._switch())
         self.timer = QTimer(self, interval=40, timeout=self._tick)
         self._mark_added()
-        self.load()
+        self._sources()
 
     def statusBar(self):                                   # noqa: N802 (TaskMixin says things there)
         return self
@@ -239,23 +359,57 @@ class MilkBrowser(TaskMixin, QDialog):
         self.status.setText(text)
 
     # ------------------------------------------------------------ the lists
+    def _sources(self, show: str = ""):
+        """Fill the list of places, and show one (a repository's id; "": the pack)."""
+        self.repos = {r["id"]: r for r in milk_repos.all_repos()}
+        self.source.blockSignals(True)
+        self.source.clear()
+        self.source.addItem("Cream of the Crop (the big pack)", "")
+        for i, r in self.repos.items():
+            self.source.addItem(f"{r['name']} ({len(r['files']):,})", i)
+            self.source.setItemData(self.source.count() - 1, r["url"], Qt.ItemDataRole.ToolTipRole)
+        self.source.setCurrentIndex(max(0, self.source.findData(show)))
+        self.source.blockSignals(False)
+        self._switch()
+
+    def repo(self) -> dict | None:
+        """The repository that's shown (None: the pack)."""
+        return self.repos.get(self.source.currentData())
+
+    def _switch(self):
+        self.cats.blockSignals(True)
+        self.cats.setCurrentRow(0)
+        self.cats.blockSignals(False)
+        self.load()
+
     def load(self):
-        self._all = milkdrop.browse()
-        n = sum(len(v) for v in self._all.values())
-        own = milkdrop.own_pack()
-        online = milkdrop.pack_dir() is None
-        self.head.setText(f"<b>{n:,} MilkDrop presets</b> from the Cream of the Crop pack. " + (
-            "They're downloaded as you look at them. Double-click one to add it to your visuals." if online
-            else "They're all on this computer. Double-click one to add it to your visuals."))
-        self.b_pack.setText("Download them all…" if online else "Remove the download")
-        self.b_pack.setVisible(online or milkdrop.pack_dir() == own)
-        self.b_pack.setToolTip("About 32 MB. Then you can look through them without internet, too." if online
-                               else "Frees about 32 MB. What you've added to your visuals stays.")
+        repo = self.repo()
+        self.b_again.setVisible(repo is not None)
+        self.b_drop.setVisible(repo is not None)
+        if repo is not None:
+            self._all = milk_repos.browse(repo)
+            n = len(repo["files"])
+            where = f'<a style="color:#19c8d8" href="{escape(repo["url"])}">{escape(repo["url"])}</a>' if "://" in repo["url"] else escape(repo["url"])
+            self.head.setText(f"<b>{n:,} preset{'s' if n != 1 else ''}</b> from {where}. Double-click one to add it to your visuals.")
+            self.b_pack.setVisible(False)
+        else:
+            self._all = milkdrop.browse()
+            n = sum(len(v) for v in self._all.values())
+            own = milkdrop.own_pack()
+            online = milkdrop.pack_dir() is None
+            self.head.setText(f"<b>{n:,} MilkDrop presets</b> from the Cream of the Crop pack. " + (
+                "They're downloaded as you look at them. Double-click one to add it to your visuals." if online
+                else "They're all on this computer. Double-click one to add it to your visuals."))
+            self.b_pack.setText("Download them all…" if online else "Remove the download")
+            self.b_pack.setVisible(online or milkdrop.pack_dir() == own)
+            self.b_pack.setToolTip("About 32 MB. Then you can look through them without internet, too." if online
+                                   else "Frees about 32 MB. What you've added to your visuals stays.")
         keep = self.cats.currentRow()
         self.cats.blockSignals(True)
         self.cats.clear()
         for name, c, k in [("All", ALL, n)] + [(c, c, len(ps)) for c, ps in self._all.items()]:
             it = QListWidgetItem(f"{name} ({k:,})")
+            it.setToolTip(name)
             it.setData(Qt.ItemDataRole.UserRole, c)
             self.cats.addItem(it)
         self.cats.setCurrentRow(max(0, min(keep, self.cats.count() - 1)))
@@ -383,6 +537,57 @@ class MilkBrowser(TaskMixin, QDialog):
         if got:
             self.status.setText(f"Imported {len(got)} preset{'s' if len(got) != 1 else ''}")
 
+    # ------------------------------------------------------------ repositories
+    def add_repo(self):
+        d = AddRepository(self)
+        if d.exec():
+            self.look_at(d.link.text())
+
+    def look_at(self, link: str):
+        self.run_task("Looking at the link…", lambda say, stop: milk_repos.look(link, say, stop), self._looked)
+
+    def _looked(self, found):
+        zips = found.zips
+        if len(zips) + bool(found.files) > 1:
+            d = PickZips(found, self)
+            if not d.exec():
+                return
+            zips = d.chosen()
+        self.run_task("Getting the presets…", lambda say, stop: milk_repos.build(found, zips, say, stop), self._built)
+
+    def _built(self, repo):
+        self._forget(repo["id"])
+        self._sources(repo["id"])
+        n, new = len(repo["files"]), sum(repo["other"].get(k, 0) for k in (".milk2", ".milk3"))
+        self.status.setText(f"Found {n:,} preset{'s' if n != 1 else ''}. Pick the ones you want."
+                            + (f" ({new:,} for MilkDrop 3 left out: the app can't draw those.)" if new else ""))
+
+    def check_repo(self):
+        repo = self.repo()
+        had = {r[0] for r in repo["files"]}
+
+        def done(new):
+            self._built(new)
+            n = len({r[0] for r in new["files"]} - had)
+            self.status.setText(f"{n:,} new preset{'s' if n != 1 else ''}" if n else "Nothing new there")
+        self.run_task("Looking at the link…", lambda say, stop: milk_repos.update(repo, say, stop), done)
+
+    def drop_repo(self):
+        repo = self.repo()
+        if QMessageBox.question(self, "Lazy Mixtape Maker", f"Remove “{repo['name']}” from the list?\n\nThe presets you added "
+                                "from it stay in your visuals.") != QMessageBox.StandardButton.Yes:
+            return
+        self._forget(repo["id"])
+        milk_repos.remove(repo["id"])
+        self._sources()
+
+    def _forget(self, rid: str):
+        """What was read and drawn from a repository, before it changes."""
+        self._to_add = [p for p in self._to_add if getattr(p, "src", "") != rid]
+        for d in (self._text, self.model.pics):
+            for p in [p for p in d if getattr(p, "src", "") == rid]:
+                del d[p]
+
     def whole_pack(self):
         if milkdrop.pack_dir() is None:
             self.run_task("Downloading the presets…", milkdrop.get_pack, lambda _: self.load())
@@ -397,7 +602,7 @@ class MilkBrowser(TaskMixin, QDialog):
             return
         p = self._watch = i.data(PRESET)
         cat = milkdrop.category_of(p)
-        self.info.setText(f"{p.stem}<br>{cat} · suits {dict(calm='calm', mid='medium', high='intense')[milkdrop.energy_for(cat)]} songs")
+        self.info.setText(f"{escape(p.stem)}<br>{escape(cat) + ' · ' if cat else ''}suits {dict(calm='calm', mid='medium', high='intense')[milkdrop.energy_for(cat)]} songs")
         if p in self._text:
             self._play(p)
         else:

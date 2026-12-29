@@ -927,9 +927,33 @@ Open it with **Add MilkDrop…** (Shader library, or the Visuals tab). It shows 
 
 - Pick a **category** on the left, or type in **Search** (it matches words in the preset's name, which includes its author).
 - Click a preset to watch it move on the right.
-- **Add to my visuals** adds the selected presets (Ctrl/Shift-click to pick several, or double-click one). How intense a preset is comes from its category: Supernova, Sparkle, Particles and Dancer are intense; Hypnotic, Waveform and Drawing are calm. Change it afterwards under **Suits**. What you've added is on your computer for good, no internet needed.
+- **Add to my visuals** adds the selected presets (Ctrl/Shift-click to pick several, **Ctrl+A** for all that are shown, or double-click one). How intense a preset is comes from its category: Supernova, Sparkle, Particles and Dancer are intense; Hypnotic, Waveform and Drawing are calm. Change it afterwards under **Suits**. What you've added is on your computer for good, no internet needed.
 - **Download them all…** gets the whole pack at once (about 32 MB), so you can look through it without internet too. **Remove the download** takes it away again; what you've added stays.
 - **Import .milk files…** adds presets from your computer (any MilkDrop 1 or 2 preset). Picture files the preset uses that sit next to it are kept with it.
+
+### Add a repository
+A repository is any other place with presets. Press **Add repository…** in the browser and paste a link, or press **Zip on this computer…** and pick a zip. The app makes a picture of every preset as you scroll to it, just like for the big pack, and you choose which ones to add to your visuals.
+
+The link can be:
+
+- a **GitHub** or **GitLab** project (for GitHub, also a link to one folder of it)
+- an **archive.org** item
+- a **web page or folder** that links to `.milk` or `.zip` files (the folders below it are looked through too)
+- a link straight to a **.zip** or a **.milk** file
+
+If a page has several zip files, the app asks which ones to download.
+
+The list at the top of the browser switches between the big pack and your repositories. They're remembered, so you only add each one once.
+
+- **Check for changes** looks at the link again and tells you how many presets are new.
+- **Remove repository** takes it out of the list and frees its space. Presets you added to your visuals stay.
+
+Good to know:
+
+- Presets for **MilkDrop 3** (`.milk2` and `.milk3`) are left out, because the app can't draw them. It tells you how many there were.
+- **RAR** and **7z** files can't be opened. Unpack them and make a `.zip`.
+- Some sites hide their files behind buttons or a sign-in. Download the zip yourself and add it with **Zip on this computer…**.
+- Only presets and pictures are taken out of a zip. Anything else in it is ignored.
 
 You can also paste a preset's text into **Add from Shadertoy…** (the Paste code tab): the app recognises it and adds it as MilkDrop.
 
