@@ -80,6 +80,12 @@ class ThumbWorker(QThread):
             before = len(self._r.warnings)
             got = preview_frame(sh, thumbs.AT, renderer=self._r)
             self._r.forget_unused(0)
+            for at in (1.0, 0.5) if sh.is_milk else ():
+                if got.std() >= 12:
+                    break                           # (some presets are all white or black by then: an earlier moment says more)
+                other = preview_frame(sh, at, renderer=self._r)
+                self._r.forget_unused(0)
+                got = max(got, other, key=lambda x: x.std())
             if len(self._r.warnings) == before:     # (not when it had to be replaced by a stand-in)
                 thumbs.save(sh, got)
         return got
