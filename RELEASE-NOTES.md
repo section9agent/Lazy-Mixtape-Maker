@@ -16,7 +16,7 @@ There's a command for it too: `lmm tape`.
 - The app now comes with **20 MilkDrop visuals** instead of 60 plus a pack of 9,800. Mixes that use one of the old ones still work.
 - **Add MilkDrop…** shows the whole pack as **pictures**. They're downloaded as you scroll. Click one to watch it move, double-click to add it.
 - Want them all for offline? **Download them all…** gets the pack in one go (about 32 MB).
-- Each download of the app is about 30 MB smaller.
+- Each download of the app is 25 to 30 MB smaller.
 
 ## Installing
 - **Windows:** download **Windows-Setup.exe** and run it over the old version, or let the app update itself. No administrator needed. Your settings, visuals and projects stay.
